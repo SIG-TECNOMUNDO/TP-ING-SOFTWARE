@@ -18,8 +18,27 @@ import {
   ArrowRight,
 } from "lucide-react"
 import { Link, useNavigate, useLocation } from "react-router-dom"
+import { useAuth } from "../context/AuthContext"
+import {
+  TECHNICIANS_BY_BRANCH,
+  useOrdersStore,
+  type DeviceType,
+  type ServiceBranch,
+} from "../data/ordersStore"
+import { printOrderIntakeReceipt } from "../utils/printDocument"
+
+const DEVICE_TYPE_MAP: Record<string, DeviceType> = {
+  celular: "Smartphone",
+  tablet: "Tablet",
+  notebook: "Notebook",
+  pc: "PC",
+  consola: "Consola",
+  otro: "Otro",
+}
 
 export default function NewOrder() {
+  const { user } = useAuth()
+  const { createOrder } = useOrdersStore()
   const navigate = useNavigate()
   const location = useLocation()
   const linkedState = location.state as {
@@ -27,7 +46,7 @@ export default function NewOrder() {
     client?: { name?: string; dni?: string; phone?: string }
   } | null
 
-  const [success, setSuccess] = useState(false)
+  const [createdOrderId, setCreatedOrderId] = useState<string | null>(null)
 
   // Estado del acordeón paso a paso (Paso 1 desplegado al iniciar, 2-4 colapsados)
   const [openSteps, setOpenSteps] = useState<Record<number, boolean>>({
@@ -58,9 +77,17 @@ export default function NewOrder() {
   const [physicalCondition, setPhysicalCondition] = useState("")
 
   // 4. Condiciones de Recepción y Seña
-  const [branch, setBranch] = useState("yofre")
+  const [branch, setBranch] = useState<ServiceBranch>("Yofre Norte")
+  const [technician, setTechnician] = useState<string>(
+    TECHNICIANS_BY_BRANCH["Yofre Norte"][0],
+  )
   const [priority, setPriority] = useState("Normal")
   const [advancePayment, setAdvancePayment] = useState<string>("")
+
+  const handleBranchChange = (nextBranch: ServiceBranch) => {
+    setBranch(nextBranch)
+    setTechnician(TECHNICIANS_BY_BRANCH[nextBranch][0] ?? "Sin asignar")
+  }
 
   // Validación de campos obligatorios por paso para el indicador visual
   const isStep1Complete =
@@ -103,10 +130,71 @@ export default function NewOrder() {
       return
     }
 
-    setSuccess(true)
+    const created = createOrder({
+      client: clientName,
+      dni: clientDni,
+      phone: clientPhone,
+      email: clientEmail,
+      deviceType: DEVICE_TYPE_MAP[deviceType] ?? "Otro",
+      brand,
+      model,
+      imei,
+      unlockPin: unlockCode,
+      accessories,
+      issue: reportedIssue,
+      observations: physicalCondition,
+      branch,
+      priority:
+        priority === "Alta"
+          ? "Alta / Express (24 hs)"
+          : priority === "Garantía"
+            ? "Reingreso por Garantía"
+            : "Normal (48-72 hs)",
+      technician,
+      advancePaid: Math.max(0, Number(advancePayment) || 0),
+      userName: user?.name || "Operador",
+    })
+
+    setCreatedOrderId(created.id)
     setTimeout(() => {
       navigate("/servicio-tecnico")
-    }, 1600)
+    }, 1400)
+  }
+
+  const handlePrintPreviewReceipt = () => {
+    const now = new Date()
+    printOrderIntakeReceipt({
+      id: createdOrderId ?? "BORRADOR",
+      client: clientName.trim() || "Cliente",
+      dni: clientDni.trim() || "Sin especificar",
+      phone: clientPhone.trim() || "—",
+      email: clientEmail.trim() || "—",
+      device: `${brand.trim()} ${model.trim()}`.trim() || "Equipo en recepción",
+      deviceType: DEVICE_TYPE_MAP[deviceType] ?? "Otro",
+      brand: brand.trim() || "—",
+      imei: imei.trim() || "Sin especificar",
+      unlockPin: unlockCode.trim() || "Sin clave",
+      accessories: accessories.trim() || "Sin accesorios",
+      technician,
+      issue: reportedIssue.trim() || "Sin especificar",
+      observations: physicalCondition.trim() || "Sin observaciones",
+      technicalReport: "Pendiente de diagnóstico.",
+      status: "Ingresado",
+      date: now.toLocaleString("es-AR", {
+        dateStyle: "short",
+        timeStyle: "short",
+      }),
+      createdDate: now.toISOString().slice(0, 10),
+      isOverdue: false,
+      branch,
+      priority,
+      partsCost: 0,
+      laborCost: 0,
+      advancePaid: Math.max(0, Number(advancePayment) || 0),
+      budgetStatus: "Pendiente de Aprobación",
+      totalCost: 0,
+      history: [],
+    })
   }
 
   return (
@@ -122,8 +210,8 @@ export default function NewOrder() {
             <ArrowLeft className="w-5 h-5" />
           </Link>
           <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 font-heading tracking-tight">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-xl sm:text-3xl font-bold text-slate-900 font-heading tracking-tight">
                 Nueva Orden de Trabajo
               </h1>
               {linkedState?.linkedOrder && (
@@ -139,11 +227,12 @@ export default function NewOrder() {
         </div>
       </div>
 
-      {success && (
+      {createdOrderId && (
         <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center gap-3 shadow-sm animate-fadeIn">
           <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
           <p className="text-xs sm:text-sm font-bold">
-            Orden generada exitosamente. Redirigiendo al listado de taller...
+            Orden OT-{createdOrderId} generada exitosamente. Redirigiendo al
+            listado de taller...
           </p>
         </div>
       )}
@@ -550,20 +639,40 @@ export default function NewOrder() {
             <div className="px-5 pb-5 pt-4 sm:px-6 sm:pb-6 border-t border-slate-100 space-y-5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
                 <div>
-                  <Label>Sucursal receptora *</Label>
+                  <Label htmlFor="new-order-branch">Sucursal receptora *</Label>
                   <Select
+                    id="new-order-branch"
                     required
                     value={branch}
-                    onChange={(e) => setBranch(e.target.value)}
+                    onChange={(e) =>
+                      handleBranchChange(e.target.value as ServiceBranch)
+                    }
                   >
-                    <option value="yofre">Yofre Norte</option>
-                    <option value="alta">Alta Córdoba</option>
+                    <option value="Yofre Norte">Yofre Norte</option>
+                    <option value="Alta Córdoba">Alta Córdoba</option>
                   </Select>
                 </div>
 
                 <div>
-                  <Label>Nivel de prioridad</Label>
+                  <Label htmlFor="new-order-tech">Técnico asignado</Label>
                   <Select
+                    id="new-order-tech"
+                    value={technician}
+                    onChange={(e) => setTechnician(e.target.value)}
+                  >
+                    <option value="Sin asignar">Sin asignar</option>
+                    {TECHNICIANS_BY_BRANCH[branch].map((tech) => (
+                      <option key={tech} value={tech}>
+                        {tech}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+
+                <div>
+                  <Label htmlFor="new-order-priority">Nivel de prioridad</Label>
+                  <Select
+                    id="new-order-priority"
                     value={priority}
                     onChange={(e) => setPriority(e.target.value)}
                   >
@@ -573,21 +682,24 @@ export default function NewOrder() {
                   </Select>
                 </div>
 
-                <div className="sm:col-span-2">
-                  <Label>Seña / Adelanto recibido ($) (opcional)</Label>
+                <div>
+                  <Label htmlFor="new-order-advance">
+                    Seña / Adelanto recibido ($) (opcional)
+                  </Label>
                   <Input
+                    id="new-order-advance"
                     type="number"
                     min="0"
                     value={advancePayment}
                     onChange={(e) => setAdvancePayment(e.target.value)}
-                    placeholder="Ej. 15000 (Dejar en blanco si no abona seña)"
+                    placeholder="Ej. 15000"
                     className="font-mono"
                   />
-                  <p className="text-2xs text-slate-400 mt-1">
-                    Los costos de repuestos y mano de obra los completará el
-                    técnico luego de revisar el equipo.
-                  </p>
                 </div>
+                <p className="sm:col-span-2 text-2xs text-slate-400">
+                  Los costos de repuestos y mano de obra los completará el
+                  técnico luego de revisar el equipo.
+                </p>
               </div>
 
               <div className="flex items-center justify-end gap-2.5 pt-3.5 border-t border-slate-100">
@@ -620,6 +732,7 @@ export default function NewOrder() {
               type="button"
               variant="outline"
               icon={Printer}
+              onClick={handlePrintPreviewReceipt}
               className="w-full sm:w-auto py-2.5 px-4 text-xs font-semibold bg-white cursor-pointer"
             >
               Imprimir Recibo

@@ -28,29 +28,17 @@ import {
   CreditCard,
   RotateCcw,
   X,
+  SlidersHorizontal,
 } from "lucide-react"
 import { useAuth } from "../context/AuthContext"
+import { useBranch } from "../context/BranchContext"
+import {
+  useCashFlowStore,
+  type CashMovement,
+  type MovementType,
+} from "../data/cashFlowStore"
 
-export type MovementType = "INCOME" | "EXPENSE"
-
-export interface CashMovement {
-  id: string
-  date: string // YYYY-MM-DDTHH:mm:ss
-  concept: string
-  paymentMethod: string
-  user: string
-  amount: number
-  type: MovementType
-}
-
-const getIsoDate = (daysAgo: number, timeStr: string) => {
-  const d = new Date()
-  d.setDate(d.getDate() - daysAgo)
-  const yyyy = d.getFullYear()
-  const mm = String(d.getMonth() + 1).padStart(2, "0")
-  const dd = String(d.getDate()).padStart(2, "0")
-  return `${yyyy}-${mm}-${dd}T${timeStr}`
-}
+export type { CashMovement, MovementType }
 
 const todayDateStr = () => {
   const d = new Date()
@@ -59,81 +47,6 @@ const todayDateStr = () => {
   const dd = String(d.getDate()).padStart(2, "0")
   return `${yyyy}-${mm}-${dd}`
 }
-
-const initialMovements: CashMovement[] = [
-  {
-    id: "MOV-001",
-    date: getIsoDate(0, "09:30:00"),
-    concept: "Venta de mostrador #000245 - Samsung Galaxy A54",
-    paymentMethod: "Efectivo",
-    user: "Ventas Yofre",
-    amount: 185000,
-    type: "INCOME",
-  },
-  {
-    id: "MOV-002",
-    date: getIsoDate(0, "10:15:00"),
-    concept: "Cobro OT #10452 - Cambio Módulo OLED iPhone 13 Pro",
-    paymentMethod: "Tarjeta",
-    user: "Técnico Alta Cba",
-    amount: 125000,
-    type: "INCOME",
-  },
-  {
-    id: "MOV-003",
-    date: getIsoDate(0, "11:20:00"),
-    concept: "Compra de insumos de librería y rollos térmicos",
-    paymentMethod: "Efectivo",
-    user: "Ventas Yofre",
-    amount: 12400,
-    type: "EXPENSE",
-  },
-  {
-    id: "MOV-004",
-    date: getIsoDate(0, "12:45:00"),
-    concept: "Venta de mostrador #000246 - Auriculares JBL + Funda MagSafe",
-    paymentMethod: "Transferencia",
-    user: "Ventas Alta Cba",
-    amount: 60000,
-    type: "INCOME",
-  },
-  {
-    id: "MOV-005",
-    date: getIsoDate(0, "14:10:00"),
-    concept: "Cobro OT #10448 - Reparación pin de carga Motorola G22",
-    paymentMethod: "Efectivo",
-    user: "Técnico Yofre",
-    amount: 38500,
-    type: "INCOME",
-  },
-  {
-    id: "MOV-006",
-    date: getIsoDate(1, "16:20:00"),
-    concept: "Envío cadetería de repuestos entre sucursales",
-    paymentMethod: "Efectivo",
-    user: "Ventas Yofre",
-    amount: 8000,
-    type: "EXPENSE",
-  },
-  {
-    id: "MOV-007",
-    date: getIsoDate(1, "17:15:00"),
-    concept: "Cobro OT #10442 - Reemplazo de Batería Original iPhone 11",
-    paymentMethod: "Efectivo",
-    user: "Técnico Alta Cba",
-    amount: 45000,
-    type: "INCOME",
-  },
-  {
-    id: "MOV-008",
-    date: getIsoDate(2, "18:00:00"),
-    concept: "Venta de mostrador #000240 - Cargador Samsung 25W Tipo C",
-    paymentMethod: "Tarjeta",
-    user: "Ventas Yofre",
-    amount: 22000,
-    type: "INCOME",
-  },
-]
 
 const formatMoney = (val: number) =>
   `$ ${Math.abs(val).toLocaleString("es-AR")}`
@@ -163,9 +76,10 @@ interface DailyClosureReport {
 
 export default function CashFlow() {
   const { user } = useAuth()
+  const { branches, branchId } = useBranch()
   const [searchParams, setSearchParams] = useSearchParams()
 
-  const [movements, setMovements] = useState<CashMovement[]>(initialMovements)
+  const { movements, addCashMovement } = useCashFlowStore()
 
   // Inputs de filtro de fechas ("Desde" y "Hasta") + estado aplicado con botón "Filtrar"
   const [dateFromInput, setDateFromInput] = useState("")
@@ -174,6 +88,16 @@ export default function CashFlow() {
     from: string
     to: string
   }>({ from: "", to: "" })
+
+  // Filtros compactos colapsables de Caja
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [paymentMethodFilter, setPaymentMethodFilter] = useState("Todos")
+  const [typeFilter, setTypeFilter] = useState<"ALL" | MovementType>("ALL")
+  const [conceptQuery, setConceptQuery] = useState("")
+  const [minAmountFilter, setMinAmountFilter] = useState("")
+  const [maxAmountFilter, setMaxAmountFilter] = useState("")
+  const [branchFilter, setBranchFilter] = useState("Todas")
+
   const [currentPage, setCurrentPage] = useState(1)
   const PAGE_SIZE = 10
 
@@ -220,11 +144,37 @@ export default function CashFlow() {
     setDateFromInput("")
     setDateToInput("")
     setAppliedDateRange({ from: "", to: "" })
+    setPaymentMethodFilter("Todos")
+    setTypeFilter("ALL")
+    setConceptQuery("")
+    setMinAmountFilter("")
+    setMaxAmountFilter("")
+    setBranchFilter("Todas")
     setCurrentPage(1)
   }
 
-  // Movimientos filtrados según "Desde" y "Hasta"
+  const activeAdvancedFiltersCount = [
+    paymentMethodFilter !== "Todos",
+    typeFilter !== "ALL",
+    conceptQuery.trim().length > 0,
+    minAmountFilter.trim().length > 0,
+    maxAmountFilter.trim().length > 0,
+    branchFilter !== "Todas",
+  ].filter(Boolean).length
+
+  const hasAnyFilter =
+    Boolean(appliedDateRange.from) ||
+    Boolean(appliedDateRange.to) ||
+    activeAdvancedFiltersCount > 0
+
+  // Movimientos filtrados según fechas, método, tipo/concepto, monto y sucursal
   const filteredMovements = useMemo(() => {
+    const q = conceptQuery.trim().toLowerCase()
+    const minVal =
+      minAmountFilter.trim() === "" ? null : Number(minAmountFilter)
+    const maxVal =
+      maxAmountFilter.trim() === "" ? null : Number(maxAmountFilter)
+
     return movements.filter((mov) => {
       const movDay = mov.date.slice(0, 10)
       if (appliedDateRange.from && movDay < appliedDateRange.from) {
@@ -233,9 +183,46 @@ export default function CashFlow() {
       if (appliedDateRange.to && movDay > appliedDateRange.to) {
         return false
       }
+      if (
+        paymentMethodFilter !== "Todos" &&
+        mov.paymentMethod !== paymentMethodFilter
+      ) {
+        return false
+      }
+      if (typeFilter !== "ALL" && mov.type !== typeFilter) {
+        return false
+      }
+      if (
+        q &&
+        !mov.concept.toLowerCase().includes(q) &&
+        !mov.user.toLowerCase().includes(q)
+      ) {
+        return false
+      }
+      if (minVal !== null && !Number.isNaN(minVal) && mov.amount < minVal) {
+        return false
+      }
+      if (maxVal !== null && !Number.isNaN(maxVal) && mov.amount > maxVal) {
+        return false
+      }
+      if (
+        branchFilter !== "Todas" &&
+        (mov.branch ?? "Yofre Norte") !== branchFilter
+      ) {
+        return false
+      }
       return true
     })
-  }, [movements, appliedDateRange])
+  }, [
+    movements,
+    appliedDateRange,
+    paymentMethodFilter,
+    typeFilter,
+    conceptQuery,
+    minAmountFilter,
+    maxAmountFilter,
+    branchFilter,
+  ])
 
   const totalPages = Math.max(
     1,
@@ -352,17 +339,22 @@ export default function CashFlow() {
       return
     }
 
-    const newMov: CashMovement = {
-      id: `MOV-${Date.now().toString().slice(-4)}`,
-      date: new Date().toISOString(),
+    const activeBranchLabel =
+      branches
+        .find((b) => b.id === branchId)
+        ?.name.replace(/^Sucursal\s+/i, "") ||
+      user?.branchName?.replace(/^Sucursal\s+/i, "") ||
+      "Yofre Norte"
+
+    addCashMovement({
       concept: formData.concept.trim(),
       paymentMethod: formData.paymentMethod,
       user: formData.user.trim() || user?.name || "Operador",
+      branch: activeBranchLabel,
       amount: numAmount,
       type: formData.type,
-    }
-
-    setMovements((prev) => [newMov, ...prev])
+      source: "MANUAL",
+    })
     setIsNewMovModalOpen(false)
     setToastMessage(
       `${formData.type === "INCOME" ? "Ingreso" : "Egreso"} de ${formatMoney(numAmount)} registrado en caja.`,
@@ -383,7 +375,7 @@ export default function CashFlow() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5">
           <Button
             variant="outline"
             icon={PlusCircle}
@@ -398,7 +390,7 @@ export default function CashFlow() {
               setFormError(null)
               setIsNewMovModalOpen(true)
             }}
-            className="bg-white py-2.5 px-4 text-xs sm:text-sm font-semibold"
+            className="w-full sm:w-auto bg-white py-2.5 px-4 text-xs sm:text-sm font-semibold"
           >
             Registrar Movimiento
           </Button>
@@ -407,7 +399,7 @@ export default function CashFlow() {
             variant="secondary"
             icon={Calculator}
             onClick={openClosureModal}
-            className="py-2.5 px-4 sm:px-5 text-xs sm:text-sm font-bold shadow-md hover:shadow-lg"
+            className="w-full sm:w-auto py-2.5 px-4 sm:px-5 text-xs sm:text-sm font-bold shadow-md hover:shadow-lg"
           >
             Cierre de Caja y Reporte Diario
           </Button>
@@ -565,77 +557,215 @@ export default function CashFlow() {
 
       {/* Card Principal: Filtro de Fechas ("Desde" y "Hasta" + Botón "Filtrar") y Tabla Minimalista */}
       <Card className="overflow-hidden">
-        {/* Cabecera superior de la tabla con Filtro de Fechas */}
-        <div className="p-4 sm:p-5 border-b border-slate-100 bg-white flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-          <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900 font-heading">
-              Movimientos de Caja
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Mostrando {filteredMovements.length} movimientos registrados
-            </p>
-          </div>
-
-          <form
-            onSubmit={handleApplyDateFilter}
-            className="flex flex-wrap sm:flex-nowrap items-end gap-3"
-          >
-            <div className="w-full sm:w-44">
-              <Label
-                htmlFor="date-from"
-                className="text-2xs uppercase tracking-wider text-slate-500 mb-1 flex items-center gap-1"
-              >
-                <Calendar className="w-3 h-3 text-primary" />
-                Desde
-              </Label>
-              <Input
-                id="date-from"
-                type="date"
-                value={dateFromInput}
-                onChange={(e) => setDateFromInput(e.target.value)}
-                className="py-2 text-xs"
-              />
+        {/* Cabecera superior de la tabla con Filtro de Fechas y Panel Colapsable */}
+        <div className="p-4 sm:p-5 border-b border-slate-100 bg-white space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+            <div>
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 font-heading">
+                Movimientos de Caja
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Mostrando {filteredMovements.length} movimientos registrados
+              </p>
             </div>
 
-            <div className="w-full sm:w-44">
-              <Label
-                htmlFor="date-to"
-                className="text-2xs uppercase tracking-wider text-slate-500 mb-1 flex items-center gap-1"
-              >
-                <Calendar className="w-3 h-3 text-primary" />
-                Hasta
-              </Label>
-              <Input
-                id="date-to"
-                type="date"
-                value={dateToInput}
-                onChange={(e) => setDateToInput(e.target.value)}
-                className="py-2 text-xs"
-              />
-            </div>
+            <form
+              onSubmit={handleApplyDateFilter}
+              className="grid grid-cols-1 sm:flex sm:flex-wrap lg:flex-nowrap items-end gap-2.5 w-full lg:w-auto"
+            >
+              <div className="w-full sm:w-40">
+                <Label
+                  htmlFor="date-from"
+                  className="text-2xs uppercase tracking-wider text-slate-500 mb-1 flex items-center gap-1"
+                >
+                  <Calendar className="w-3 h-3 text-primary" />
+                  Desde
+                </Label>
+                <Input
+                  id="date-from"
+                  type="date"
+                  value={dateFromInput}
+                  onChange={(e) => setDateFromInput(e.target.value)}
+                  className="py-2 text-xs"
+                />
+              </div>
 
-            <div className="flex items-center gap-2">
-              <Button
-                type="submit"
-                variant="primary"
-                icon={Filter}
-                className="py-2 px-4 text-xs font-bold"
-              >
-                Filtrar
-              </Button>
-              {(appliedDateRange.from || appliedDateRange.to) && (
+              <div className="w-full sm:w-40">
+                <Label
+                  htmlFor="date-to"
+                  className="text-2xs uppercase tracking-wider text-slate-500 mb-1 flex items-center gap-1"
+                >
+                  <Calendar className="w-3 h-3 text-primary" />
+                  Hasta
+                </Label>
+                <Input
+                  id="date-to"
+                  type="date"
+                  value={dateToInput}
+                  onChange={(e) => setDateToInput(e.target.value)}
+                  className="py-2 text-xs"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="submit"
+                  variant="primary"
+                  icon={Filter}
+                  className="py-2 px-3.5 text-xs font-bold"
+                >
+                  Filtrar
+                </Button>
+
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={handleResetDateFilter}
-                  className="py-2 px-3 text-xs"
-                  title="Limpiar filtro de fechas"
+                  onClick={() => setFiltersOpen((prev) => !prev)}
+                  className={`py-2 px-3.5 text-xs font-semibold shrink-0 ${
+                    filtersOpen || activeAdvancedFiltersCount > 0
+                      ? "border-[#00559D]/40 bg-blue-50/70 text-[#00559D]"
+                      : "bg-white"
+                  }`}
+                  aria-expanded={filtersOpen}
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
+                  <SlidersHorizontal className="w-3.5 h-3.5 mr-1.5" />
+                  Filtros
+                  {activeAdvancedFiltersCount > 0 && (
+                    <span className="ml-1.5 inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-[#00559D] text-white text-[10px] font-bold">
+                      {activeAdvancedFiltersCount}
+                    </span>
+                  )}
                 </Button>
-              )}
+
+                {hasAnyFilter && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={handleResetDateFilter}
+                    className="py-2 px-3 text-xs font-semibold text-slate-500 hover:text-slate-800 shrink-0"
+                    title="Limpiar todos los filtros"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 mr-1" />
+                    Limpiar filtros
+                  </Button>
+                )}
+              </div>
+            </form>
+          </div>
+
+          {filtersOpen && (
+            <div className="pt-3.5 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 animate-fadeIn">
+              <div>
+                <Label htmlFor="cash-method">Método de pago</Label>
+                <Select
+                  id="cash-method"
+                  value={paymentMethodFilter}
+                  onChange={(e) => {
+                    setPaymentMethodFilter(e.target.value)
+                    setCurrentPage(1)
+                  }}
+                  className="py-2 text-xs"
+                >
+                  <option value="Todos">Todos</option>
+                  <option value="Efectivo">Efectivo</option>
+                  <option value="Transferencia">Transferencia</option>
+                  <option value="Tarjeta">Tarjeta</option>
+                </Select>
+              </div>
+
+              <div>
+                <Label htmlFor="cash-type">Tipo de movimiento</Label>
+                <Select
+                  id="cash-type"
+                  value={typeFilter}
+                  onChange={(e) => {
+                    setTypeFilter(e.target.value as "ALL" | MovementType)
+                    setCurrentPage(1)
+                  }}
+                  className="py-2 text-xs"
+                >
+                  <option value="ALL">Todos</option>
+                  <option value="INCOME">Ingresos (+)</option>
+                  <option value="EXPENSE">Egresos (-)</option>
+                </Select>
+              </div>
+
+              <div>
+                <Label htmlFor="cash-concept">Concepto</Label>
+                <Input
+                  id="cash-concept"
+                  type="text"
+                  placeholder="Venta, OT, cadetería..."
+                  value={conceptQuery}
+                  onChange={(e) => {
+                    setConceptQuery(e.target.value)
+                    setCurrentPage(1)
+                  }}
+                  className="py-2 text-xs"
+                />
+              </div>
+
+              <div>
+                <Label htmlFor="cash-min">Monto mínimo (&gt;=)</Label>
+                <Input
+                  id="cash-min"
+                  type="number"
+                  min="0"
+                  placeholder="$ 0"
+                  value={minAmountFilter}
+                  onChange={(e) => {
+                    setMinAmountFilter(e.target.value)
+                    setCurrentPage(1)
+                  }}
+                  className="py-2 text-xs font-mono"
+                />
+              </div>
+
+              <div>
+                <Label htmlFor="cash-max">Monto máximo (&lt;=)</Label>
+                <Input
+                  id="cash-max"
+                  type="number"
+                  min="0"
+                  placeholder="Sin límite"
+                  value={maxAmountFilter}
+                  onChange={(e) => {
+                    setMaxAmountFilter(e.target.value)
+                    setCurrentPage(1)
+                  }}
+                  className="py-2 text-xs font-mono"
+                />
+              </div>
+
+              <div>
+                <Label htmlFor="cash-branch">Sucursal</Label>
+                <Select
+                  id="cash-branch"
+                  value={branchFilter}
+                  onChange={(e) => {
+                    setBranchFilter(e.target.value)
+                    setCurrentPage(1)
+                  }}
+                  className="py-2 text-xs"
+                >
+                  <option value="Todas">Todas</option>
+                  <option value="Yofre Norte">Yofre Norte</option>
+                  <option value="Alta Córdoba">Alta Córdoba</option>
+                  {branches
+                    .map((b) => b.name.replace(/^Sucursal\s+/i, ""))
+                    .filter(
+                      (name) =>
+                        name !== "Yofre Norte" && name !== "Alta Córdoba",
+                    )
+                    .map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                </Select>
+              </div>
             </div>
-          </form>
+          )}
         </div>
 
         {/* Tabla Minimalista: únicamente Fecha, Concepto, Método, Monto, Usuario */}
@@ -936,11 +1066,12 @@ export default function CashFlow() {
                 </div>
               </div>
 
-              <div className="flex justify-end gap-3 pt-2 border-t border-slate-100">
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-2 border-t border-slate-100">
                 <Button
                   type="button"
                   variant="outline"
                   onClick={() => setIsClosureModalOpen(false)}
+                  className="w-full sm:w-auto"
                 >
                   Cancelar
                 </Button>
@@ -948,7 +1079,7 @@ export default function CashFlow() {
                   type="submit"
                   variant="secondary"
                   icon={FileCheck2}
-                  className="px-6 py-2.5 font-bold shadow-md"
+                  className="w-full sm:w-auto px-6 py-2.5 font-bold shadow-md"
                 >
                   Confirmar Cierre de Caja
                 </Button>

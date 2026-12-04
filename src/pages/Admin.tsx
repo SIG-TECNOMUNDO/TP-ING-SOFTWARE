@@ -457,7 +457,7 @@ export default function Admin() {
 
         {/* TARJETA 2: SUCURSALES (3 de 10 columnas = 30%, formato compacto) */}
         <Card className="xl:col-span-3 flex flex-col overflow-hidden">
-          <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2 bg-white">
+          <div className="px-4 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-white">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="p-2 bg-orange-50 text-[#F56C00] rounded-xl border border-orange-200/50 shrink-0">
                 <Building2 className="h-4 w-4" />
@@ -523,7 +523,7 @@ export default function Admin() {
 
       {/* TARJETA 3: CONFIGURACIÓN DEL SISTEMA Y MEDIOS DE PAGO */}
       <Card className="overflow-hidden">
-        <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-white">
+        <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white">
           <div className="flex items-center gap-3">
             <div className="p-2.5 bg-purple-50 text-purple-600 rounded-2xl border border-purple-200/50">
               <Settings className="h-5 w-5" />
@@ -567,7 +567,7 @@ export default function Admin() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3 items-end">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                 <div>
                   <Label>CUIT</Label>
                   <Input
@@ -619,7 +619,7 @@ export default function Admin() {
                 </h3>
               </div>
 
-              <div className="grid grid-cols-3 gap-2.5 items-end">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
                 <div>
                   <Label htmlFor="card-brand">Tarjeta</Label>
                   <Select
@@ -668,7 +668,7 @@ export default function Admin() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2.5 items-end">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
                 <div>
                   <Label htmlFor="credit-three">3 Cuotas (%)</Label>
                   <Input
@@ -707,7 +707,7 @@ export default function Admin() {
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-slate-200/70 grid grid-cols-2 gap-3 items-end">
+              <div className="pt-2 border-t border-slate-200/70 grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                 <div>
                   <Label
                     htmlFor="virtual-wallet"

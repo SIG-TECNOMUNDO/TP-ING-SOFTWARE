@@ -3,6 +3,7 @@ import useBodyScrollLock from "../hooks/useBodyScrollLock"
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom"
 import {
   LayoutDashboard,
+  BarChart3,
   Package,
   ShoppingCart,
   Wrench,
@@ -23,10 +24,16 @@ import {
 } from "lucide-react"
 import { useAuth } from "../context/AuthContext"
 import { useBranch } from "../context/BranchContext"
+import { canAccessRoute, type ModuleRoute } from "../auth/permissions"
 import logo from "../assets/logo.png"
 
-const navItems = [
-  { to: "/", label: "Dashboard", icon: LayoutDashboard },
+const navItems: {
+  to: ModuleRoute
+  label: string
+  icon: React.ComponentType<{ className?: string }>
+}[] = [
+  { to: "/", label: "Panel General", icon: LayoutDashboard },
+  { to: "/dashboard", label: "Dashboard", icon: BarChart3 },
   { to: "/inventario", label: "Inventario", icon: Package },
   { to: "/ventas", label: "Ventas", icon: ShoppingCart },
   { to: "/servicio-tecnico", label: "Servicio Técnico", icon: Wrench },
@@ -135,27 +142,30 @@ export default function DashboardLayout() {
   }
 
   const userInitial = user?.name ? user.name.charAt(0).toUpperCase() : "U"
+  const visibleNavItems = navItems.filter((item) =>
+    canAccessRoute(user?.role, item.to),
+  )
 
   return (
-    <div className="min-h-screen bg-[#0B2B4C] text-slate-900">
+    <div className="min-h-screen bg-[#0B2B4C] text-slate-900 overflow-x-clip">
       {/* Marco izquierdo: Menú Lateral en azul oscuro corporativo (#0B2B4C) */}
       <aside
         className={`fixed inset-y-0 left-0 z-50 w-64 bg-[#0B2B4C] text-white flex flex-col justify-between transition-transform duration-300 ease-in-out ${
           sidebarOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full"
-        } md:translate-x-0 md:shadow-none`}
+        } xl:translate-x-0 xl:shadow-none`}
       >
         {/* Top: Logotipo transparente plano y limpio sin efectos ni sombras */}
-        <div className="shrink-0 flex items-center justify-between h-20 px-5">
+        <div className="shrink-0 flex items-center justify-between h-16 sm:h-20 px-5">
           <div className="w-full flex items-center justify-center">
             <img
               src={logo}
               alt="TecnoMundo"
-              className="w-full max-w-[205px] h-auto object-contain"
+              className="w-full max-w-[185px] sm:max-w-[205px] h-auto object-contain"
             />
           </div>
           <button
             onClick={() => setSidebarOpen(false)}
-            className="md:hidden p-2 text-slate-300 hover:text-white rounded-xl hover:bg-white/10 ml-2 shrink-0"
+            className="xl:hidden p-2 text-slate-300 hover:text-white rounded-xl hover:bg-white/10 ml-2 shrink-0 cursor-pointer"
             aria-label="Cerrar menú"
           >
             <X className="h-5 w-5" />
@@ -168,10 +178,11 @@ export default function DashboardLayout() {
             Menú Principal
           </p>
           <nav className="space-y-1.5">
-            {navItems.map((item) => (
+            {visibleNavItems.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
+                end={item.to === "/"}
                 onClick={() => setSidebarOpen(false)}
                 className={({ isActive }) =>
                   `flex items-center px-3.5 py-2.5 text-sm rounded-xl transition-all duration-150 ${
@@ -209,31 +220,32 @@ export default function DashboardLayout() {
       </aside>
 
       {/* Marco superior oscuro + Área de Contenido Principal clara */}
-      <div className="md:pl-64 flex flex-col min-h-screen min-w-0 bg-[#0B2B4C]">
+      <div className="xl:pl-64 flex flex-col min-h-screen min-w-0 bg-[#0B2B4C]">
         {/* Header Superior unificado en el mismo azul oscuro (#0B2B4C) */}
-        <header className="sticky top-0 z-30 h-20 px-4 sm:px-6 lg:px-8 flex items-center bg-[#0B2B4C] text-white">
-          <div className="w-full flex items-center justify-between gap-3 sm:gap-4">
-            {/* Izquierda: Menú móvil + Selector de Sucursal */}
-            <div className="flex items-center gap-2.5 sm:gap-3">
+        <header className="sticky top-0 z-30 h-16 sm:h-20 px-3 sm:px-6 lg:px-8 flex items-center bg-[#0B2B4C] text-white">
+          <div className="w-full flex items-center justify-between gap-2 sm:gap-4 min-w-0">
+            {/* Izquierda: Menú drawer (móvil/tablet) + Selector de Sucursal */}
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 sm:flex-initial">
               <button
-                className="md:hidden p-2.5 text-slate-100 hover:text-white rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 cursor-pointer"
+                className="xl:hidden p-2 sm:p-2.5 text-slate-100 hover:text-white rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 cursor-pointer shrink-0"
                 onClick={() => setSidebarOpen(!sidebarOpen)}
                 aria-label="Abrir menú"
               >
                 <Menu className="h-5 w-5" />
               </button>
 
-              <div className="flex items-center bg-white/10 hover:bg-white/15 rounded-2xl px-3.5 py-2 text-xs text-white border border-white/15 transition-colors">
-                <MapPin className="h-3.5 w-3.5 mr-2 text-[#F56C00] shrink-0" />
+              <div className="flex items-center bg-white/10 hover:bg-white/15 rounded-2xl px-2.5 sm:px-3.5 py-2 text-xs text-white border border-white/15 transition-colors min-w-0 max-w-[190px] sm:max-w-[240px]">
+                <MapPin className="h-3.5 w-3.5 mr-1.5 sm:mr-2 text-[#F56C00] shrink-0" />
                 {user?.branchId ? (
-                  <span className="font-semibold text-white max-w-[140px] sm:max-w-[180px] truncate">
+                  <span className="font-semibold text-white truncate">
                     {user.branchName || "Mi Sucursal"}
                   </span>
                 ) : (
                   <select
                     value={branchId}
                     onChange={(e) => setBranchId(e.target.value)}
-                    className="bg-transparent border-none focus:outline-none focus:ring-0 text-xs font-semibold text-white cursor-pointer pr-1"
+                    aria-label="Seleccionar sucursal"
+                    className="bg-transparent border-none focus:outline-none focus:ring-0 text-xs font-semibold text-white cursor-pointer pr-1 min-w-0 w-full truncate"
                   >
                     <option value="" className="bg-[#0B2B4C] text-white">
                       Todas las sucursales
@@ -252,8 +264,8 @@ export default function DashboardLayout() {
               </div>
             </div>
 
-            {/* Centro: Buscador oscuro translúcido (bg-white/10 y texto blanco) */}
-            <div className="flex-1 max-w-md hidden md:block">
+            {/* Centro: Buscador oscuro translúcido (visible en desktop/tablet grande) */}
+            <div className="flex-1 max-w-md hidden lg:block">
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-blue-200/70">
                   <Search className="h-4 w-4" />
@@ -267,11 +279,11 @@ export default function DashboardLayout() {
             </div>
 
             {/* Derecha: Notificaciones y Perfil en versión clara sobre fondo oscuro */}
-            <div className="flex items-center gap-2.5">
-              {/* Botón buscador en móvil */}
+            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+              {/* Botón buscador en móvil y tablet */}
               <button
                 onClick={() => setMobileSearchOpen(!mobileSearchOpen)}
-                className="md:hidden p-2.5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 text-slate-100 transition-colors cursor-pointer"
+                className="lg:hidden p-2 sm:p-2.5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 text-slate-100 transition-colors cursor-pointer"
                 aria-label="Buscar"
               >
                 <Search className="h-4 w-4" />
@@ -281,7 +293,7 @@ export default function DashboardLayout() {
               <div className="relative" ref={notificationRef}>
                 <button
                   onClick={() => setNotificationsOpen((prev) => !prev)}
-                  className="p-2.5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 text-slate-100 transition-colors relative cursor-pointer"
+                  className="p-2 sm:p-2.5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 text-slate-100 transition-colors relative cursor-pointer"
                   aria-label="Notificaciones"
                   aria-expanded={notificationsOpen}
                 >
@@ -294,7 +306,7 @@ export default function DashboardLayout() {
                 </button>
 
                 {notificationsOpen && (
-                  <div className="absolute right-0 mt-2.5 w-80 sm:w-96 rounded-2xl bg-white text-slate-900 shadow-2xl border border-slate-200 overflow-hidden z-50 animate-fadeIn">
+                  <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-[4.25rem] sm:top-auto sm:mt-2.5 w-auto sm:w-96 rounded-2xl bg-white text-slate-900 shadow-2xl border border-slate-200 overflow-hidden z-50 animate-fadeIn">
                     <div className="px-4 py-3.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <h3 className="text-xs font-bold text-slate-900 font-heading">
@@ -405,9 +417,9 @@ export default function DashboardLayout() {
           </div>
         </header>
 
-        {/* Buscador desplegable en móvil */}
+        {/* Buscador desplegable en móvil y tablet */}
         {mobileSearchOpen && (
-          <div className="px-4 pb-3 md:hidden bg-[#0B2B4C] animate-fadeIn">
+          <div className="px-3 sm:px-6 pb-3 lg:hidden bg-[#0B2B4C] animate-fadeIn">
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-blue-200/70">
                 <Search className="h-4 w-4" />
@@ -423,15 +435,15 @@ export default function DashboardLayout() {
         )}
 
         {/* Área de Contenido Principal: conserva su fondo gris claro (bg-slate-100) y tarjetas blancas */}
-        <main className="flex-1 bg-slate-100 text-slate-900 md:rounded-tl-3xl p-4 sm:p-6 lg:p-8 overflow-y-auto">
+        <main className="flex-1 min-w-0 bg-slate-100 text-slate-900 xl:rounded-tl-3xl p-4 sm:p-6 lg:p-8 overflow-y-auto overflow-x-hidden">
           <Outlet />
         </main>
       </div>
 
-      {/* Overlay para móviles */}
+      {/* Overlay para drawer en móvil y tablet */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-40 md:hidden transition-opacity"
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-40 xl:hidden transition-opacity"
           onClick={() => setSidebarOpen(false)}
         ></div>
       )}

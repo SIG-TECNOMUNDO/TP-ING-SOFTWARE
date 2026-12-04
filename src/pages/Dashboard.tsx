@@ -1,16 +1,19 @@
 import React, { useState } from "react"
-import { Card, Badge, Button, Input, Label } from "../components/ui"
+import {
+  Card,
+  Badge,
+  Button,
+  Input,
+  Label,
+  TableScrollContainer,
+} from "../components/ui"
 import Modal from "../components/Modal"
 import {
-  TrendingUp,
-  Wrench,
-  CheckCircle,
   AlertTriangle,
   ArrowRight,
   MoreVertical,
   Download,
   Plus,
-  ShoppingCart,
   AlertOctagon,
   PackagePlus,
   CheckCircle2,
@@ -19,6 +22,11 @@ import {
 } from "lucide-react"
 import { Link } from "react-router-dom"
 import RegisterSaleModal, { SaleRecord } from "../components/RegisterSaleModal"
+import { useAuth } from "../context/AuthContext"
+import { useBranch } from "../context/BranchContext"
+import { useTodaySales } from "../data/todaySalesStore"
+import { registerManagedSale } from "../data/salesStore"
+import { hasActionPermission } from "../auth/permissions"
 
 const todayOrders = [
   {
@@ -86,66 +94,6 @@ const todayOrders = [
   },
 ]
 
-interface TodaySaleRow {
-  id: string
-  time: string
-  itemsSummary: string
-  paymentMethod: string
-  total: number
-}
-
-const initialTodaySales: TodaySaleRow[] = [
-  {
-    id: "VTA-84910",
-    time: "17:05 hs",
-    itemsSummary: "2x Funda MagSafe iPhone 14, 1x Vidrio Templado 9D",
-    paymentMethod: "Efectivo",
-    total: 32850,
-  },
-  {
-    id: "VTA-84892",
-    time: "16:12 hs",
-    itemsSummary: "1x Auriculares Bluetooth JBL Tune 510BT",
-    paymentMethod: "Pago Mixto",
-    total: 52000,
-  },
-  {
-    id: "VTA-84875",
-    time: "15:00 hs",
-    itemsSummary: "1x Samsung Galaxy A54 256GB + Cargador 25W",
-    paymentMethod: "Tarjeta",
-    total: 685000,
-  },
-  {
-    id: "VTA-84860",
-    time: "13:45 hs",
-    itemsSummary: "1x Módulo Display iPhone 13 Pro OLED",
-    paymentMethod: "Transferencia",
-    total: 125000,
-  },
-  {
-    id: "VTA-84841",
-    time: "12:20 hs",
-    itemsSummary: "1x Cargador Rápido Samsung 25W + Cable USB-C",
-    paymentMethod: "Efectivo",
-    total: 28000,
-  },
-  {
-    id: "VTA-84819",
-    time: "11:10 hs",
-    itemsSummary: "1x Motorola Moto G84 5G",
-    paymentMethod: "Transferencia",
-    total: 295650,
-  },
-  {
-    id: "VTA-84802",
-    time: "09:50 hs",
-    itemsSummary: "2x Cargador Rápido Samsung 25W USB-C",
-    paymentMethod: "Efectivo",
-    total: 22000,
-  },
-]
-
 interface StockAlertItem {
   sku: string
   product: string
@@ -203,11 +151,17 @@ const getStatusBadge = (status: string) => {
 }
 
 export default function Dashboard() {
+  const { user } = useAuth()
+  const { branches, branchId } = useBranch()
+  const { todaySales, todaySalesTotal } = useTodaySales()
+
+  const canViewSales = hasActionPermission(user?.role, "sales:view")
+  const canCreateSale = hasActionPermission(user?.role, "sales:create")
+  const canCreateOrder = hasActionPermission(user?.role, "orders:create")
+  const canDownloadReport = hasActionPermission(user?.role, "reports:download")
+
   const [saleModalOpen, setSaleModalOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<"orders" | "sales">("orders")
-  const [todaySales, setTodaySales] =
-    useState<TodaySaleRow[]>(initialTodaySales)
-  const [todaySalesTotal, setTodaySalesTotal] = useState(1240500)
   const [stockAlerts, setStockAlerts] =
     useState<StockAlertItem[]>(initialStockAlerts)
   const [restockModalItem, setRestockModalItem] =
@@ -215,21 +169,20 @@ export default function Dashboard() {
   const [restockQty, setRestockQty] = useState("10")
   const [restockToast, setRestockToast] = useState<string | null>(null)
 
+  const effectiveTab = canViewSales ? activeTab : "orders"
+
   const handleSaleRegistered = (sale: SaleRecord) => {
-    setTodaySalesTotal((prev) => prev + sale.total)
-    setTodaySales((prev) => [
-      {
-        id: sale.id,
-        time: `${sale.time} hs`,
-        itemsSummary: sale.items
-          .map((i) => `${i.quantity}x ${i.name}`)
-          .join(", "),
-        paymentMethod: sale.paymentSummary,
-        total: sale.total,
-      },
-      ...prev,
-    ])
-    setActiveTab("sales")
+    const activeBranchName =
+      branches.find((b) => b.id === branchId)?.name ??
+      sale.branch ??
+      "Yofre Norte"
+    registerManagedSale({
+      ...sale,
+      branch: activeBranchName,
+    })
+    if (canViewSales) {
+      setActiveTab("sales")
+    }
   }
 
   const openRestockModal = (item: StockAlertItem) => {
@@ -254,187 +207,171 @@ export default function Dashboard() {
     setTimeout(() => setRestockToast(null), 4000)
   }
 
-  const stats = [
-    {
-      name: "Ventas de hoy",
-      value: `$ ${todaySalesTotal.toLocaleString("es-AR")}`,
-      subtitle: "+12% vs. ayer",
-      icon: TrendingUp,
-      color: "text-blue-600",
-      bg: "bg-blue-50 border border-blue-200/50",
-    },
-    {
-      name: "Órdenes de Hoy",
-      value: `${todayOrders.length}`,
-      subtitle: "Ingresadas en la jornada",
-      icon: Wrench,
-      color: "text-orange-600",
-      bg: "bg-orange-50 border border-orange-200/50",
-    },
-    {
-      name: "Reparaciones Listas",
-      value: "12",
-      subtitle: "Pendientes de retiro",
-      icon: CheckCircle,
-      color: "text-emerald-600",
-      bg: "bg-emerald-50 border border-emerald-200/50",
-    },
-    {
-      name: "Alertas de Stock",
-      value: `${stockAlerts.length}`,
-      subtitle:
-        stockAlerts.length === 0
-          ? "Stock al día"
-          : `${stockAlerts.filter((a) => a.stock === 0).length} agotados críticos`,
-      icon: AlertTriangle,
-      color: "text-rose-600",
-      bg: "bg-rose-50 border border-rose-200/50",
-    },
-  ]
+  const hasHeaderActions =
+    canDownloadReport || canCreateOrder || canCreateSale
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-5 xl:h-[calc(100vh-9rem)] xl:min-h-[560px]">
       {/* Toast flotante de reposición */}
       {restockToast && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-3 px-4 py-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 shadow-lg animate-fadeIn">
+        <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-5 sm:right-5 z-50 flex items-center gap-3 px-4 py-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 shadow-lg animate-fadeIn">
           <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
           <span className="text-xs font-semibold">{restockToast}</span>
         </div>
       )}
 
-      {/* Encabezado responsive con botones claramente diferenciados */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 font-heading tracking-tight">
+      {/* Encabezado limpio y equilibrado: Título a la izquierda y acciones autorizadas a la derecha */}
+      <div className="shrink-0 flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 font-heading tracking-tight leading-tight">
             Panel General
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
             Resumen en tiempo real del estado de tu sucursal
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-          {/* 1. Botón Blanco: Descargar Reporte */}
-          <Button
-            variant="outline"
-            className="text-xs sm:text-sm py-2.5 px-4 bg-white"
-          >
-            <Download className="w-4 h-4 mr-1.5" />
-            Descargar Reporte
-          </Button>
 
-          {/* 2. Botón Azul Corporativo Sólido: + Nueva Orden */}
-          <Link to="/servicio-tecnico/nueva">
-            <Button
-              variant="primary"
-              className="text-xs sm:text-sm py-2.5 px-4 sm:px-5 font-bold shadow-md hover:shadow-lg"
-            >
-              <Plus className="w-4 h-4 mr-1.5 stroke-[2.5]" />
-              Nueva Orden
-            </Button>
-          </Link>
-
-          {/* 3. Botón Naranja: + Registrar Venta */}
-          <Button
-            variant="secondary"
-            onClick={() => setSaleModalOpen(true)}
-            className="text-xs sm:text-sm py-2.5 px-4 sm:px-5 font-bold shadow-md hover:shadow-lg"
-          >
-            <Plus className="w-4 h-4 mr-1.5 stroke-[2.5]" />
-            Registrar Venta
-          </Button>
-        </div>
-      </div>
-
-      {/* Grid de Métricas / Estadísticas */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-        {stats.map((item) => (
-          <Card
-            key={item.name}
-            className="p-4 sm:p-5 flex items-center justify-between hover:shadow-md transition-all"
-          >
-            <div className="flex items-center min-w-0">
-              <div className={`p-3 rounded-2xl ${item.bg} shrink-0`}>
-                <item.icon className={`w-5 h-5 sm:w-6 sm:h-6 ${item.color}`} />
-              </div>
-              <div className="ml-3.5 min-w-0">
-                <p className="text-xs font-medium text-slate-500 truncate">
-                  {item.name}
-                </p>
-                <h3 className="text-lg sm:text-xl font-bold text-slate-900 truncate font-heading mt-0.5">
-                  {item.value}
-                </h3>
-                <p className="text-xs text-gray-500 font-normal mt-0.5 truncate">
-                  {item.subtitle}
-                </p>
-              </div>
-            </div>
-          </Card>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
-        {/* Tarjeta Principal Izquierda con Sistema de Pestañas (Tabs): 🔧 Órdenes del Día y 🛒 Ventas de Hoy */}
-        <Card className="lg:col-span-2 flex flex-col overflow-hidden h-[480px]">
-          <div className="px-5 py-3.5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0 bg-white">
-            {/* Selector de Pestañas Grande y Claro */}
-            <div className="inline-flex rounded-2xl bg-slate-100 p-1 border border-slate-200/70">
-              <button
-                type="button"
-                onClick={() => setActiveTab("orders")}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-                  activeTab === "orders"
-                    ? "bg-[#00559D] text-white shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
+        {hasHeaderActions && (
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5">
+            {/* 1. Botón Blanco: Descargar Reporte */}
+            {canDownloadReport && (
+              <Button
+                variant="outline"
+                className="col-span-2 sm:col-span-1 text-xs sm:text-sm py-2.5 px-3.5 sm:px-4 bg-white"
               >
-                <span aria-hidden="true">🔧</span>
-                <span>Órdenes del Día</span>
-                <span
-                  className={`px-1.5 py-0.2 rounded-full text-2xs font-bold ${
-                    activeTab === "orders"
-                      ? "bg-white/20 text-white"
-                      : "bg-slate-200 text-slate-700"
+                <Download className="w-4 h-4 mr-1.5 shrink-0" />
+                Descargar Reporte
+              </Button>
+            )}
+
+            {/* 2. Botón Azul Corporativo Sólido: + Nueva Orden */}
+            {canCreateOrder && (
+              <Link to="/servicio-tecnico/nueva" className="w-full sm:w-auto">
+                <Button
+                  variant="primary"
+                  className="w-full sm:w-auto text-xs sm:text-sm py-2.5 px-3.5 sm:px-5 font-bold shadow-md hover:shadow-lg"
+                >
+                  <Plus className="w-4 h-4 mr-1.5 stroke-[2.5] shrink-0" />
+                  Nueva Orden
+                </Button>
+              </Link>
+            )}
+
+            {/* 3. Botón Naranja: + Registrar Venta */}
+            {canCreateSale && (
+              <Button
+                variant="secondary"
+                onClick={() => setSaleModalOpen(true)}
+                className="w-full sm:w-auto text-xs sm:text-sm py-2.5 px-3.5 sm:px-5 font-bold shadow-md hover:shadow-lg"
+              >
+                <Plus className="w-4 h-4 mr-1.5 stroke-[2.5] shrink-0" />
+                Registrar Venta
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Grilla principal que ocupa el alto disponible en desktop sin espacio gris sobrante */}
+      <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-3 gap-5 sm:gap-6 items-stretch">
+        {/* Tarjeta Principal Izquierda con Sistema de Pestañas (Tabs): 🔧 Órdenes del Día y 🛒 Ventas de Hoy */}
+        <Card className="xl:col-span-2 flex flex-col overflow-hidden h-[500px] xl:h-full min-h-0">
+          <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shrink-0 bg-white">
+            {/* Selector de Pestañas Grande y Claro */}
+            {canViewSales ? (
+              <div className="inline-flex rounded-2xl bg-slate-100 p-1 border border-slate-200/70 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("orders")}
+                  className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                    effectiveTab === "orders"
+                      ? "bg-[#00559D] text-white shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
+                  <span aria-hidden="true">🔧</span>
+                  <span className="truncate">Órdenes del Día</span>
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-2xs font-bold shrink-0 ${
+                      effectiveTab === "orders"
+                        ? "bg-white/20 text-white"
+                        : "bg-slate-200 text-slate-700"
+                    }`}
+                  >
+                    {todayOrders.length}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("sales")}
+                  className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                    effectiveTab === "sales"
+                      ? "bg-[#00559D] text-white shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <span aria-hidden="true">🛒</span>
+                  <span className="truncate">Ventas de Hoy</span>
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-2xs font-bold shrink-0 ${
+                      effectiveTab === "sales"
+                        ? "bg-white/20 text-white"
+                        : "bg-slate-200 text-slate-700"
+                    }`}
+                  >
+                    {todaySales.length}
+                  </span>
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <span aria-hidden="true">🔧</span>
+                <h2 className="text-sm sm:text-base font-bold text-slate-900 font-heading">
+                  Órdenes del Día
+                </h2>
+                <span className="px-2 py-0.5 rounded-full text-2xs font-bold bg-blue-50 text-[#00559D]">
                   {todayOrders.length}
                 </span>
-              </button>
+              </div>
+            )}
 
-              <button
-                type="button"
-                onClick={() => setActiveTab("sales")}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-                  activeTab === "sales"
-                    ? "bg-[#00559D] text-white shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                <span aria-hidden="true">🛒</span>
-                <span>Ventas de Hoy</span>
+            {/* Derecha de la cabecera: Métrica discreta "Ventas de hoy" (solo roles con permiso) + link */}
+            <div className="flex flex-wrap items-center justify-between sm:justify-end gap-3 sm:gap-4">
+              {canViewSales && (
+                <div className="flex items-baseline gap-2 text-xs">
+                  <span className="text-slate-400 font-medium">
+                    Ventas de hoy:
+                  </span>
+                  <span className="font-mono font-extrabold text-sm text-slate-900">
+                    ${todaySalesTotal.toLocaleString("es-AR")}
+                  </span>
+                  <span className="text-[11px] font-semibold text-emerald-600">
+                    +12% vs. ayer
+                  </span>
+                </div>
+              )}
+
+              {canViewSales && (
                 <span
-                  className={`px-1.5 py-0.2 rounded-full text-2xs font-bold ${
-                    activeTab === "sales"
-                      ? "bg-white/20 text-white"
-                      : "bg-slate-200 text-slate-700"
-                  }`}
-                >
-                  {todaySales.length}
-                </span>
-              </button>
-            </div>
+                  className="hidden sm:block h-4 w-px bg-slate-200"
+                  aria-hidden="true"
+                />
+              )}
 
-            <Link
-              to={activeTab === "orders" ? "/servicio-tecnico" : "/ventas"}
-              className="text-xs font-semibold text-primary hover:text-primary-dark flex items-center group self-end sm:self-center"
-            >
-              {activeTab === "orders" ? "Ver taller" : "Ir a ventas"}{" "}
-              <ArrowRight className="ml-1 w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
-            </Link>
+              <Link
+                to={effectiveTab === "orders" ? "/servicio-tecnico" : "/ventas"}
+                className="text-xs font-semibold text-primary hover:text-primary-dark flex items-center group shrink-0"
+              >
+                {effectiveTab === "orders" ? "Ver taller" : "Ir a ventas"}{" "}
+                <ArrowRight className="ml-1 w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+              </Link>
+            </div>
           </div>
 
-          {/* Listado a altura completa con scroll vertical limpio (sin pie de tabla ni espacio sobrante) */}
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-auto">
-            {activeTab === "orders" ? (
+          {/* Listado a altura completa con scroll vertical y horizontal fluido */}
+          <TableScrollContainer className="flex-1 min-h-0 overflow-y-auto">
+            {effectiveTab === "orders" ? (
               <table className="min-w-full divide-y divide-slate-100">
                 <thead className="bg-slate-50/95 sticky top-0 z-10 backdrop-blur-xs">
                   <tr>
@@ -542,11 +479,11 @@ export default function Dashboard() {
                 </tbody>
               </table>
             )}
-          </div>
+          </TableScrollContainer>
         </Card>
 
-        {/* Alertas de Stock nivelada en altura (h-[480px]) */}
-        <Card className="flex flex-col overflow-hidden h-[480px]">
+        {/* Alertas de Stock estirada al alto completo disponible en desktop */}
+        <Card className="flex flex-col overflow-hidden h-[460px] xl:h-full min-h-0">
           <div className="px-5 py-4 border-b border-slate-100 shrink-0">
             <h2 className="text-base sm:text-lg font-bold text-slate-900 font-heading">
               Alertas de Stock
@@ -570,7 +507,7 @@ export default function Dashboard() {
                 </p>
               </div>
             ) : (
-              <ul className="space-y-3 overflow-y-auto pr-1">
+              <ul className="space-y-3 overflow-y-auto pr-1 flex-1 min-h-0">
                 {stockAlerts.map((item) => {
                   const isOut = item.stock === 0
                   const percentage = Math.min(
@@ -722,11 +659,13 @@ export default function Dashboard() {
       )}
 
       {/* Modal de Registrar Venta */}
-      <RegisterSaleModal
-        isOpen={saleModalOpen}
-        onClose={() => setSaleModalOpen(false)}
-        onSaleRegistered={handleSaleRegistered}
-      />
+      {canCreateSale && (
+        <RegisterSaleModal
+          isOpen={saleModalOpen}
+          onClose={() => setSaleModalOpen(false)}
+          onSaleRegistered={handleSaleRegistered}
+        />
+      )}
     </div>
   )
 }

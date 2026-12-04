@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react"
+import React, { useState } from "react"
 import {
   Card,
   Button,
@@ -10,15 +10,20 @@ import {
   TablePagination,
 } from "../components/ui"
 import Modal from "../components/Modal"
+import ProductHistoryDrawer from "../components/ProductHistoryDrawer"
+import TransferStockModal from "../components/TransferStockModal"
 import { useAuth } from "../context/AuthContext"
 import {
   BRANCH_ALTA,
   BRANCH_YOFRE,
-  loadPhones,
-  savePhones,
-  type PhoneProduct,
   type PhoneUnit,
+  type StorageUnit,
 } from "../data/phoneStock"
+import {
+  useInventoryStore,
+  type InventoryBranch,
+  type InventoryItem,
+} from "../data/inventoryStore"
 import { isImeiAlreadySold, isValidImei } from "../data/soldDevices"
 import ImeiUnitsEditor, { type ImeiUnitDraft } from "../components/ImeiUnitsEditor"
 import {
@@ -35,43 +40,15 @@ import {
   Layers,
   Sparkles,
   AlertCircle,
+  SlidersHorizontal,
+  RotateCcw,
+  History,
+  ArrowLeftRight,
 } from "lucide-react"
-
-interface InventoryItem {
-  id: string
-  name: string
-  category: string
-  price: number
-  /** Precio de costo: solo lo ve y edita el Administrador (riesgo R6). */
-  costPrice?: number
-  stockYofre: number
-  stockAlta: number
-  minStock: number
-  /** Celular: el stock se lleva por IMEI, una unidad por IMEI. */
-  tracksImei?: boolean
-  units?: PhoneUnit[]
-}
 
 const countAvailable = (units: PhoneUnit[], branchId: string) =>
   units.filter((u) => u.status === "AVAILABLE" && u.branchId === branchId)
     .length
-
-const phoneToItem = (phone: PhoneProduct): InventoryItem => ({
-  ...phone,
-  tracksImei: true,
-  stockYofre: countAvailable(phone.units, BRANCH_YOFRE),
-  stockAlta: countAvailable(phone.units, BRANCH_ALTA),
-})
-
-const itemToPhone = (item: InventoryItem): PhoneProduct => ({
-  id: item.id,
-  name: item.name,
-  category: item.category,
-  price: item.price,
-  costPrice: item.costPrice,
-  minStock: item.minStock,
-  units: item.units ?? [],
-})
 
 const availableDrafts = (units: PhoneUnit[] | undefined): ImeiUnitDraft[] =>
   (units ?? [])
@@ -83,58 +60,33 @@ const IMEI_BRANCHES = [
   { id: BRANCH_ALTA, label: "Alta Cba" },
 ]
 
-const initialInventory: InventoryItem[] = [
-  {
-    id: "PRD-001",
-    name: "Módulo Display iPhone 13 Pro",
-    category: "Repuestos",
-    price: 125000,
-    costPrice: 75000,
-    stockYofre: 3,
-    stockAlta: 2,
-    minStock: 3,
-  },
-  {
-    id: "PRD-003",
-    name: "Funda Silicona MagSafe iPhone 14",
-    category: "Accesorios",
-    price: 15000,
-    costPrice: 6000,
-    stockYofre: 12,
-    stockAlta: 8,
-    minStock: 5,
-  },
-  {
-    id: "PRD-004",
-    name: "Batería Original Motorola G22",
-    category: "Repuestos",
-    price: 35000,
-    costPrice: 21000,
-    stockYofre: 0,
-    stockAlta: 2,
-    minStock: 3,
-  },
-  {
-    id: "PRD-005",
-    name: "Auriculares JBL Tune 510BT",
-    category: "Audio",
-    price: 45000,
-    costPrice: 27000,
-    stockYofre: 5,
-    stockAlta: 6,
-    minStock: 4,
-  },
-  {
-    id: "PRD-006",
-    name: "Cargador Samsung 25W Tipo C",
-    category: "Accesorios",
-    price: 22000,
-    costPrice: 12000,
-    stockYofre: 15,
-    stockAlta: 10,
-    minStock: 10,
-  },
-]
+type StockStatusCode = "OK" | "LOW" | "OUT"
+
+function getScopedStockStatus(
+  item: InventoryItem,
+  branchFilter: "Todas" | InventoryBranch,
+): { stock: number; status: StockStatusCode; label: string } {
+  if (branchFilter === "Yofre Norte") {
+    const stock = item.stockYofre
+    if (stock === 0) return { stock, status: "OUT", label: "Agotado" }
+    if (stock <= item.minStock)
+      return { stock, status: "LOW", label: "Stock bajo" }
+    return { stock, status: "OK", label: "En stock" }
+  }
+  if (branchFilter === "Alta Córdoba") {
+    const stock = item.stockAlta
+    if (stock === 0) return { stock, status: "OUT", label: "Agotado" }
+    if (stock <= item.minStock)
+      return { stock, status: "LOW", label: "Stock bajo" }
+    return { stock, status: "OK", label: "En stock" }
+  }
+  const total = item.stockYofre + item.stockAlta
+  if (total === 0) return { stock: total, status: "OUT", label: "Agotado" }
+  if (item.stockYofre <= item.minStock || item.stockAlta <= item.minStock) {
+    return { stock: total, status: "LOW", label: "Stock bajo" }
+  }
+  return { stock: total, status: "OK", label: "En stock" }
+}
 
 const CATEGORIES = [
   "Todas las categorías",
@@ -162,19 +114,40 @@ interface ProductFormState {
 export default function Inventory() {
   const { user } = useAuth()
   const isAdmin = user?.role === "ADMIN"
-  const [inventory, setInventory] = useState<InventoryItem[]>(() => [
-    ...loadPhones().map(phoneToItem),
-    ...initialInventory,
-  ])
+  const {
+    items: inventory,
+    movements,
+    saveProduct,
+    deleteProduct,
+    applyBulkPriceUpdate,
+    transferStock,
+  } = useInventoryStore()
 
-  // Los celulares se comparten con Ventas (stock por IMEI)
-  useEffect(() => {
-    savePhones(inventory.filter((item) => item.tracksImei).map(itemToPhone))
-  }, [inventory])
   const [searchTerm, setSearchTerm] = useState("")
   const [categoryFilter, setCategoryFilter] = useState("Todas las categorías")
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [branchFilter, setBranchFilter] = useState<"Todas" | InventoryBranch>(
+    "Todas",
+  )
+  const [stockStatusFilter, setStockStatusFilter] = useState<
+    "ALL" | StockStatusCode
+  >("ALL")
+  const [brandFilter, setBrandFilter] = useState("Todas")
+  const [modelFilter, setModelFilter] = useState("")
+  const [storageAmountFilter, setStorageAmountFilter] = useState("")
+  const [storageUnitFilter, setStorageUnitFilter] = useState<
+    "ALL" | StorageUnit
+  >("ALL")
+  const [ramFilter, setRamFilter] = useState("Todas")
   const [currentPage, setCurrentPage] = useState(1)
   const PAGE_SIZE = 10
+
+  // Drawer de Historial de Movimientos + Modal de Transferencia entre Sucursales
+  const [historyProductId, setHistoryProductId] = useState<string | null>(null)
+  const [transferModalOpen, setTransferModalOpen] = useState(false)
+  const [transferInitialProductId, setTransferInitialProductId] = useState<
+    string | null
+  >(null)
 
   // Selección múltiple
   const [selectedIds, setSelectedIds] = useState<string[]>([])
@@ -371,10 +344,19 @@ export default function Inventory() {
       ]
     }
 
+    const previousItem = inventory.find(
+      (item) => item.id === editingOriginalId,
+    )
+
     const updatedItem: InventoryItem = {
       id: cleanId,
       name: cleanName,
       category: productForm.category,
+      brand: previousItem?.brand,
+      model: previousItem?.model,
+      storageValue: previousItem?.storageValue,
+      storageUnit: previousItem?.storageUnit,
+      ramGb: previousItem?.ramGb,
       price: Math.round(numPrice),
       costPrice: isAdmin
         ? numCost !== undefined
@@ -388,31 +370,105 @@ export default function Inventory() {
       units,
     }
 
-    if (productModalMode === "create") {
-      setInventory((prev) => [updatedItem, ...prev])
-      triggerToast(`Producto "${updatedItem.name}" (${updatedItem.id}) agregado al inventario.`)
-    } else {
-      setInventory((prev) =>
-        prev.map((item) =>
-          item.id === editingOriginalId ? updatedItem : item,
-        ),
-      )
-      triggerToast(`Producto "${updatedItem.name}" actualizado correctamente.`)
-    }
+    saveProduct({
+      item: updatedItem,
+      mode: productModalMode === "create" ? "create" : "edit",
+      editingOriginalId,
+      userName: user?.name || "Administrador",
+    })
+    triggerToast(
+      productModalMode === "create"
+        ? `Producto "${updatedItem.name}" (${updatedItem.id}) agregado al inventario.`
+        : `Producto "${updatedItem.name}" actualizado correctamente.`,
+    )
 
     closeProductModal()
   }
 
-  // Productos visibles según búsqueda y categoría
+  const brandOptions = Array.from(
+    new Set(inventory.map((item) => item.brand).filter(Boolean) as string[]),
+  ).sort()
+
+  const ramOptions = Array.from(
+    new Set(inventory.map((item) => item.ramGb).filter((v) => v != null) as number[]),
+  ).sort((a, b) => a - b)
+
+  const activeAdvancedFiltersCount = [
+    branchFilter !== "Todas",
+    stockStatusFilter !== "ALL",
+    brandFilter !== "Todas",
+    modelFilter.trim().length > 0,
+    storageAmountFilter.trim().length > 0 || storageUnitFilter !== "ALL",
+    ramFilter !== "Todas",
+  ].filter(Boolean).length
+
+  const hasAnyFilter =
+    searchTerm.trim().length > 0 ||
+    categoryFilter !== "Todas las categorías" ||
+    activeAdvancedFiltersCount > 0
+
+  const resetAllFilters = () => {
+    setSearchTerm("")
+    setCategoryFilter("Todas las categorías")
+    setBranchFilter("Todas")
+    setStockStatusFilter("ALL")
+    setBrandFilter("Todas")
+    setModelFilter("")
+    setStorageAmountFilter("")
+    setStorageUnitFilter("ALL")
+    setRamFilter("Todas")
+    setCurrentPage(1)
+  }
+
+  // Productos visibles según búsqueda, categoría, sucursal y filtros técnicos
   const visibleItems = inventory.filter((item) => {
+    const q = searchTerm.trim().toLowerCase()
     const matchesSearch =
-      item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      item.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      item.category.toLowerCase().includes(searchTerm.toLowerCase())
+      !q ||
+      item.name.toLowerCase().includes(q) ||
+      item.id.toLowerCase().includes(q) ||
+      item.category.toLowerCase().includes(q) ||
+      (item.brand?.toLowerCase().includes(q) ?? false) ||
+      (item.model?.toLowerCase().includes(q) ?? false)
+
     const matchesCategory =
       categoryFilter === "Todas las categorías" ||
       item.category === categoryFilter
-    return matchesSearch && matchesCategory
+
+    const scoped = getScopedStockStatus(item, branchFilter)
+    const matchesStockStatus =
+      stockStatusFilter === "ALL" || scoped.status === stockStatusFilter
+
+    const matchesBrand =
+      brandFilter === "Todas" || item.brand === brandFilter
+
+    const modelQ = modelFilter.trim().toLowerCase()
+    const matchesModel =
+      !modelQ ||
+      (item.model?.toLowerCase().includes(modelQ) ?? false) ||
+      item.name.toLowerCase().includes(modelQ)
+
+    const parsedStorage = Number(storageAmountFilter.trim())
+    const hasStorageAmount =
+      storageAmountFilter.trim().length > 0 && !Number.isNaN(parsedStorage)
+    const matchesStorageUnit =
+      storageUnitFilter === "ALL" || item.storageUnit === storageUnitFilter
+    const matchesStorageAmount =
+      !hasStorageAmount || item.storageValue === parsedStorage
+
+    const matchesRam =
+      ramFilter === "Todas" || String(item.ramGb ?? "") === ramFilter
+
+    return (
+      matchesSearch &&
+      matchesCategory &&
+      matchesStockStatus &&
+      matchesBrand &&
+      matchesModel &&
+      matchesStorageUnit &&
+      matchesStorageAmount &&
+      matchesRam
+    )
   })
 
   const totalPages = Math.max(1, Math.ceil(visibleItems.length / PAGE_SIZE))
@@ -465,19 +521,11 @@ export default function Inventory() {
         ? 1 + percentVal / 100
         : Math.max(0, 1 - percentVal / 100)
 
-    setInventory((prev) =>
-      prev.map((item) => {
-        const shouldUpdate =
-          selectedIds.length > 0
-            ? selectedIds.includes(item.id)
-            : bulkCategory === "Todas las categorías" ||
-              item.category === bulkCategory
-
-        if (!shouldUpdate) return item
-        const newPrice = Math.max(0, Math.round(item.price * factor))
-        return { ...item, price: newPrice }
-      }),
-    )
+    applyBulkPriceUpdate({
+      selectedIds,
+      bulkCategory,
+      factor,
+    })
 
     const actionText = adjustmentType === "increase" ? "aumento" : "descuento"
     const targetText =
@@ -494,6 +542,34 @@ export default function Inventory() {
     closeBulkModal()
   }
 
+  const openTransferModal = (productId: string | null = null) => {
+    setTransferInitialProductId(productId)
+    setTransferModalOpen(true)
+  }
+
+  const handleConfirmTransfer = (payload: {
+    productId: string
+    fromBranch: InventoryBranch
+    toBranch: InventoryBranch
+    quantity: number
+    note: string
+  }) => {
+    const result = transferStock({
+      ...payload,
+      userName: user?.name || "Administrador",
+    })
+    if (result.ok) {
+      triggerToast(
+        `Se transfirieron ${payload.quantity} un. de "${result.productName}" desde ${payload.fromBranch} hacia ${payload.toBranch}.`,
+      )
+    }
+    return result
+  }
+
+  const historyProduct = historyProductId
+    ? inventory.find((item) => item.id === historyProductId) ?? null
+    : null
+
   return (
     <div className="space-y-6">
       {/* Encabezado y acciones principales */}
@@ -508,12 +584,21 @@ export default function Inventory() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2.5">
+          <Button
+            variant="outline"
+            icon={ArrowLeftRight}
+            onClick={() => openTransferModal(null)}
+            className="w-full sm:w-auto bg-white"
+          >
+            Transferir Stock
+          </Button>
+
           <Button
             variant="outline"
             icon={Percent}
             onClick={openBulkModal}
-            className={`bg-white transition-all ${
+            className={`w-full sm:w-auto bg-white transition-all ${
               selectedIds.length > 0
                 ? "border-primary text-primary bg-primary/5 hover:bg-primary/10 font-semibold"
                 : ""
@@ -530,7 +615,7 @@ export default function Inventory() {
           <Button
             icon={Plus}
             onClick={openCreateModal}
-            className="font-bold shadow-md"
+            className="w-full sm:w-auto font-bold shadow-md"
           >
             Nuevo Producto
           </Button>
@@ -563,7 +648,7 @@ export default function Inventory() {
               productos seleccionados
             </span>
           </div>
-          <div className="flex items-center space-x-2">
+          <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2">
             <Button
               variant="primary"
               className="py-1.5 px-3.5 text-xs"
@@ -582,16 +667,16 @@ export default function Inventory() {
         </div>
       )}
 
-      {/* Tarjeta compacta de Buscador y Combo Box de Categorías en una sola fila */}
+      {/* Tarjeta compacta de Buscador, Categoría y Panel Colapsable de Filtros Técnicos */}
       <Card className="p-3.5 sm:p-4">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-          <div className="relative flex-1">
+        <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
+          <div className="relative flex-1 min-w-0">
             <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
               <Search className="h-4 w-4 text-slate-400" />
             </div>
             <Input
               type="text"
-              placeholder="Buscar por nombre, código SKU o categoría..."
+              placeholder="Buscar por nombre, código SKU, marca o modelo..."
               className="pl-10 py-2"
               value={searchTerm}
               onChange={(e) => {
@@ -601,14 +686,15 @@ export default function Inventory() {
             />
           </div>
 
-          <div className="flex gap-2">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
             <Select
-              className="w-full sm:w-52 py-2 cursor-pointer"
+              className="w-full sm:w-48 py-2 cursor-pointer"
               value={categoryFilter}
               onChange={(e) => {
                 setCategoryFilter(e.target.value)
                 setCurrentPage(1)
               }}
+              aria-label="Filtrar por categoría"
             >
               {CATEGORIES.map((cat) => (
                 <option key={cat} value={cat}>
@@ -616,8 +702,173 @@ export default function Inventory() {
                 </option>
               ))}
             </Select>
+
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setFiltersOpen((prev) => !prev)}
+              className={`py-2 px-3.5 text-xs font-semibold shrink-0 ${
+                filtersOpen || activeAdvancedFiltersCount > 0
+                  ? "border-[#00559D]/40 bg-blue-50/70 text-[#00559D]"
+                  : "bg-white"
+              }`}
+              aria-expanded={filtersOpen}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 mr-1.5" />
+              Filtros
+              {activeAdvancedFiltersCount > 0 && (
+                <span className="ml-1.5 inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-[#00559D] text-white text-[10px] font-bold">
+                  {activeAdvancedFiltersCount}
+                </span>
+              )}
+            </Button>
+
+            {hasAnyFilter && (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={resetAllFilters}
+                className="py-2 px-3 text-xs font-semibold text-slate-500 hover:text-slate-800 shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5 mr-1" />
+                Limpiar filtros
+              </Button>
+            )}
           </div>
         </div>
+
+        {/* Panel colapsable de filtros técnicos y por sucursal (grilla limpia 3×2 en desktop) */}
+        {filtersOpen && (
+          <div className="mt-3.5 pt-3.5 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 animate-fadeIn">
+            <div className="min-w-0">
+              <Label htmlFor="inv-branch">Sucursal</Label>
+              <Select
+                id="inv-branch"
+                value={branchFilter}
+                onChange={(e) => {
+                  setBranchFilter(e.target.value as "Todas" | InventoryBranch)
+                  setCurrentPage(1)
+                }}
+                className="py-2 text-xs"
+              >
+                <option value="Todas">Todas las sucursales</option>
+                <option value="Yofre Norte">Yofre Norte</option>
+                <option value="Alta Córdoba">Alta Córdoba</option>
+              </Select>
+            </div>
+
+            <div className="min-w-0">
+              <Label htmlFor="inv-stock-status">Estado de stock</Label>
+              <Select
+                id="inv-stock-status"
+                value={stockStatusFilter}
+                onChange={(e) => {
+                  setStockStatusFilter(
+                    e.target.value as "ALL" | StockStatusCode,
+                  )
+                  setCurrentPage(1)
+                }}
+                className="py-2 text-xs"
+              >
+                <option value="ALL">Todos los estados</option>
+                <option value="OK">En stock</option>
+                <option value="LOW">Stock bajo</option>
+                <option value="OUT">Agotado</option>
+              </Select>
+            </div>
+
+            <div className="min-w-0">
+              <Label htmlFor="inv-brand">Marca</Label>
+              <Select
+                id="inv-brand"
+                value={brandFilter}
+                onChange={(e) => {
+                  setBrandFilter(e.target.value)
+                  setCurrentPage(1)
+                }}
+                className="py-2 text-xs"
+              >
+                <option value="Todas">Todas las marcas</option>
+                {brandOptions.map((brand) => (
+                  <option key={brand} value={brand}>
+                    {brand}
+                  </option>
+                ))}
+              </Select>
+            </div>
+
+            <div className="min-w-0">
+              <Label htmlFor="inv-model">Modelo</Label>
+              <Input
+                id="inv-model"
+                type="text"
+                placeholder="Ej. S23 Ultra, G54, iPhone..."
+                value={modelFilter}
+                onChange={(e) => {
+                  setModelFilter(e.target.value)
+                  setCurrentPage(1)
+                }}
+                className="py-2 text-xs"
+              />
+            </div>
+
+            <div className="min-w-0">
+              <Label htmlFor="inv-storage-val">Capacidad / Almacenamiento</Label>
+              <div className="flex gap-2">
+                <div className="flex-1 min-w-0">
+                  <Input
+                    id="inv-storage-val"
+                    type="number"
+                    min="1"
+                    placeholder="Ej. 128"
+                    value={storageAmountFilter}
+                    onChange={(e) => {
+                      setStorageAmountFilter(e.target.value)
+                      setCurrentPage(1)
+                    }}
+                    className="py-2 text-xs font-mono"
+                  />
+                </div>
+                <div className="w-24 shrink-0">
+                  <Select
+                    aria-label="Unidad de almacenamiento"
+                    value={storageUnitFilter}
+                    onChange={(e) => {
+                      setStorageUnitFilter(e.target.value as "ALL" | StorageUnit)
+                      setCurrentPage(1)
+                    }}
+                    className="py-2 text-xs"
+                  >
+                    <option value="ALL">Todas</option>
+                    <option value="GB">GB</option>
+                    <option value="TB">TB</option>
+                    <option value="MB">MB</option>
+                  </Select>
+                </div>
+              </div>
+            </div>
+
+            <div className="min-w-0">
+              <Label htmlFor="inv-ram">Memoria RAM</Label>
+              <Select
+                id="inv-ram"
+                value={ramFilter}
+                onChange={(e) => {
+                  setRamFilter(e.target.value)
+                  setCurrentPage(1)
+                }}
+                className="py-2 text-xs"
+              >
+                <option value="Todas">Todas</option>
+                {ramOptions.map((ram) => (
+                  <option key={ram} value={String(ram)}>
+                    {ram} GB
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </div>
+        )}
       </Card>
 
       {/* Tabla Principal de Inventario */}
@@ -652,11 +903,20 @@ export default function Inventory() {
                     Costo / Margen
                   </th>
                 )}
+                {(branchFilter === "Todas" ||
+                  branchFilter === "Yofre Norte") && (
+                  <th className="px-5 py-3.5 text-center text-2xs font-bold text-slate-500 uppercase tracking-wider">
+                    Stock Yofre
+                  </th>
+                )}
+                {(branchFilter === "Todas" ||
+                  branchFilter === "Alta Córdoba") && (
+                  <th className="px-5 py-3.5 text-center text-2xs font-bold text-slate-500 uppercase tracking-wider">
+                    Stock Alta Cba
+                  </th>
+                )}
                 <th className="px-5 py-3.5 text-center text-2xs font-bold text-slate-500 uppercase tracking-wider">
-                  Stock Yofre
-                </th>
-                <th className="px-5 py-3.5 text-center text-2xs font-bold text-slate-500 uppercase tracking-wider">
-                  Stock Alta Cba
+                  Estado
                 </th>
                 <th className="px-5 py-3.5 text-right text-2xs font-bold text-slate-500 uppercase tracking-wider">
                   Acciones
@@ -666,6 +926,7 @@ export default function Inventory() {
             <tbody className="bg-white divide-y divide-slate-100">
               {paginatedItems.map((item) => {
                 const isSelected = selectedIds.includes(item.id)
+                const scopedStatus = getScopedStockStatus(item, branchFilter)
 
                 return (
                   <tr
@@ -751,36 +1012,74 @@ export default function Inventory() {
                       </td>
                     )}
 
-                    <td className="px-5 py-4 whitespace-nowrap text-center">
-                      <span
-                        className={`inline-flex items-center justify-center min-w-8 px-2.5 py-1 rounded-full text-xs font-bold border ${
-                          item.stockYofre === 0
-                            ? "bg-rose-50 text-rose-700 border-rose-200"
-                            : item.stockYofre <= item.minStock
-                              ? "bg-amber-50 text-amber-800 border-amber-200"
-                              : "bg-slate-100 text-slate-700 border-slate-200"
-                        }`}
-                      >
-                        {item.stockYofre} un.
-                      </span>
-                    </td>
+                    {(branchFilter === "Todas" ||
+                      branchFilter === "Yofre Norte") && (
+                      <td className="px-5 py-4 whitespace-nowrap text-center">
+                        <span
+                          className={`inline-flex items-center justify-center min-w-8 px-2.5 py-1 rounded-full text-xs font-bold border ${
+                            item.stockYofre === 0
+                              ? "bg-rose-50 text-rose-700 border-rose-200"
+                              : item.stockYofre <= item.minStock
+                                ? "bg-amber-50 text-amber-800 border-amber-200"
+                                : "bg-slate-100 text-slate-700 border-slate-200"
+                          }`}
+                        >
+                          {item.stockYofre} un.
+                        </span>
+                      </td>
+                    )}
+
+                    {(branchFilter === "Todas" ||
+                      branchFilter === "Alta Córdoba") && (
+                      <td className="px-5 py-4 whitespace-nowrap text-center">
+                        <span
+                          className={`inline-flex items-center justify-center min-w-8 px-2.5 py-1 rounded-full text-xs font-bold border ${
+                            item.stockAlta === 0
+                              ? "bg-rose-50 text-rose-700 border-rose-200"
+                              : item.stockAlta <= item.minStock
+                                ? "bg-amber-50 text-amber-800 border-amber-200"
+                                : "bg-slate-100 text-slate-700 border-slate-200"
+                          }`}
+                        >
+                          {item.stockAlta} un.
+                        </span>
+                      </td>
+                    )}
 
                     <td className="px-5 py-4 whitespace-nowrap text-center">
-                      <span
-                        className={`inline-flex items-center justify-center min-w-8 px-2.5 py-1 rounded-full text-xs font-bold border ${
-                          item.stockAlta === 0
-                            ? "bg-rose-50 text-rose-700 border-rose-200"
-                            : item.stockAlta <= item.minStock
-                              ? "bg-amber-50 text-amber-800 border-amber-200"
-                              : "bg-slate-100 text-slate-700 border-slate-200"
-                        }`}
+                      <Badge
+                        variant={
+                          scopedStatus.status === "OUT"
+                            ? "red"
+                            : scopedStatus.status === "LOW"
+                              ? "yellow"
+                              : "green"
+                        }
                       >
-                        {item.stockAlta} un.
-                      </span>
+                        {scopedStatus.label}
+                      </Badge>
                     </td>
 
                     <td className="px-5 py-4 whitespace-nowrap text-right text-sm font-medium">
-                      <div className="flex justify-end space-x-1.5">
+                      <div className="flex justify-end space-x-1">
+                        <button
+                          type="button"
+                          onClick={() => setHistoryProductId(item.id)}
+                          className="text-slate-500 hover:text-[#00559D] transition-colors p-1.5 rounded-lg hover:bg-blue-50 cursor-pointer"
+                          title="Historial de Movimientos"
+                          aria-label={`Ver historial de ${item.name}`}
+                        >
+                          <History className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openTransferModal(item.id)}
+                          className="text-slate-500 hover:text-[#F56C00] transition-colors p-1.5 rounded-lg hover:bg-orange-50 cursor-pointer"
+                          title="Transferir Stock"
+                          aria-label={`Transferir stock de ${item.name}`}
+                        >
+                          <ArrowLeftRight className="h-4 w-4" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => openEditModal(item)}
@@ -793,9 +1092,7 @@ export default function Inventory() {
                         <button
                           type="button"
                           onClick={() => {
-                            setInventory((prev) =>
-                              prev.filter((p) => p.id !== item.id),
-                            )
+                            deleteProduct(item.id)
                             triggerToast(`Producto "${item.name}" eliminado.`)
                           }}
                           className="text-slate-400 hover:text-rose-600 transition-colors p-1.5 rounded-lg hover:bg-rose-50 cursor-pointer"
@@ -813,10 +1110,13 @@ export default function Inventory() {
               {visibleItems.length === 0 && (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={
+                      (isAdmin ? 6 : 5) + (branchFilter === "Todas" ? 3 : 2)
+                    }
                     className="px-6 py-10 text-center text-sm text-slate-500"
                   >
-                    No se encontraron productos que coincidan con la búsqueda.
+                    No se encontraron productos que coincidan con los filtros
+                    seleccionados.
                   </td>
                 </tr>
               )}
@@ -1248,6 +1548,23 @@ export default function Inventory() {
           </div>
         </Modal>
       )}
+
+      {/* Drawer lateral de Historial de Movimientos por producto */}
+      <ProductHistoryDrawer
+        product={historyProduct}
+        movements={movements}
+        onClose={() => setHistoryProductId(null)}
+        onTransferClick={(productId) => openTransferModal(productId)}
+      />
+
+      {/* Modal de Transferencia de Stock entre Sucursales */}
+      <TransferStockModal
+        isOpen={transferModalOpen}
+        items={inventory}
+        initialProductId={transferInitialProductId}
+        onClose={() => setTransferModalOpen(false)}
+        onConfirm={handleConfirmTransfer}
+      />
     </div>
   )
 }

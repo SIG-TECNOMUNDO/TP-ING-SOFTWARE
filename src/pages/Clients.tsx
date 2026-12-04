@@ -6,10 +6,13 @@ import {
   Input,
   Badge,
   Label,
+  Select,
   TableScrollContainer,
   TablePagination,
 } from "../components/ui"
 import Modal from "../components/Modal"
+import { useAuth } from "../context/AuthContext"
+import { hasActionPermission } from "../auth/permissions"
 import {
   Search,
   Plus,
@@ -357,9 +360,38 @@ const initialClients: ClientProfile[] = [
   },
 ]
 
+const ACTIVE_REPAIR_STATUSES = new Set([
+  "Ingresado",
+  "En Diagnóstico",
+  "En Reparación",
+  "Listo para Entrega",
+])
+
+const parseLastVisitScore = (lastVisit: string): number => {
+  const lower = lastVisit.trim().toLowerCase()
+  if (lower === "hoy") return Date.now()
+  if (lower === "ayer") return Date.now() - 86_400_000
+  const parts = lastVisit.split("/")
+  if (parts.length === 3) {
+    const [d, m, y] = parts.map(Number)
+    const dt = new Date(y, m - 1, d)
+    if (!Number.isNaN(dt.getTime())) return dt.getTime()
+  }
+  return 0
+}
+
 export default function Clients() {
+  const { user } = useAuth()
+  const canWriteClients = hasActionPermission(user?.role, "clients:write")
+
   const [clients, setClients] = useState<ClientProfile[]>(initialClients)
   const [searchQuery, setSearchQuery] = useState("")
+  const [quickFilter, setQuickFilter] = useState<
+    "all" | "in_workshop" | "frequent"
+  >("all")
+  const [sortBy, setSortBy] = useState<"last_visit" | "total_spent" | "az">(
+    "last_visit",
+  )
   const [currentPage, setCurrentPage] = useState(1)
   const PAGE_SIZE = 10
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null)
@@ -397,19 +429,36 @@ export default function Clients() {
     window.setTimeout(() => setToastMessage(null), 3500)
   }
 
-  const filteredClients = clients.filter((c) => {
-    const q = searchQuery.trim().toLowerCase()
-    if (!q) return true
-    const cleanDni = c.dni.replace(/\./g, "")
-    const cleanQ = q.replace(/\./g, "")
-    return (
-      c.name.toLowerCase().includes(q) ||
-      c.dni.toLowerCase().includes(q) ||
-      cleanDni.includes(cleanQ) ||
-      c.phone.toLowerCase().includes(q) ||
-      c.email.toLowerCase().includes(q)
-    )
-  })
+  const filteredClients = clients
+    .filter((c) => {
+      if (quickFilter === "in_workshop") {
+        const hasActiveRepair = c.repairs.some((r) =>
+          ACTIVE_REPAIR_STATUSES.has(r.status),
+        )
+        if (!hasActiveRepair) return false
+      } else if (quickFilter === "frequent") {
+        const isFrequent =
+          c.ordersCount + c.purchasesCount >= 3 || c.totalSpent >= 100000
+        if (!isFrequent) return false
+      }
+
+      const q = searchQuery.trim().toLowerCase()
+      if (!q) return true
+      const cleanDni = c.dni.replace(/\./g, "")
+      const cleanQ = q.replace(/\./g, "")
+      return (
+        c.name.toLowerCase().includes(q) ||
+        c.dni.toLowerCase().includes(q) ||
+        cleanDni.includes(cleanQ) ||
+        c.phone.toLowerCase().includes(q) ||
+        c.email.toLowerCase().includes(q)
+      )
+    })
+    .sort((a, b) => {
+      if (sortBy === "total_spent") return b.totalSpent - a.totalSpent
+      if (sortBy === "az") return a.name.localeCompare(b.name, "es")
+      return parseLastVisitScore(b.lastVisit) - parseLastVisitScore(a.lastVisit)
+    })
 
   const totalPages = Math.max(1, Math.ceil(filteredClients.length / PAGE_SIZE))
   const safePage = Math.min(currentPage, totalPages)
@@ -497,7 +546,7 @@ export default function Clients() {
     <div className="space-y-6">
       {/* Toast flotante */}
       {toastMessage && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 shadow-lg animate-fadeIn">
+        <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-5 sm:right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 shadow-lg animate-fadeIn">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
           <span className="text-xs font-bold">{toastMessage}</span>
         </div>
@@ -514,13 +563,15 @@ export default function Clients() {
             completa e historial
           </p>
         </div>
-        <Button
-          icon={Plus}
-          onClick={openCreateClientModal}
-          className="font-bold shadow-md py-2.5 px-4"
-        >
-          Nuevo Cliente
-        </Button>
+        {canWriteClients && (
+          <Button
+            icon={Plus}
+            onClick={openCreateClientModal}
+            className="w-full sm:w-auto font-bold shadow-md py-2.5 px-4"
+          >
+            Nuevo Cliente
+          </Button>
+        )}
       </div>
 
       {/* Tarjeta "Listado de Clientes" al 100% del ancho */}
@@ -561,6 +612,63 @@ export default function Clients() {
                 <X className="w-4 h-4" />
               </button>
             )}
+          </div>
+
+          {/* Filtro rápido ligero + ordenamiento */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-0.5">
+            <div
+              className="flex flex-wrap items-center gap-1.5"
+              role="group"
+              aria-label="Filtro rápido de clientes"
+            >
+              {[
+                { id: "all", label: "Todos" },
+                { id: "in_workshop", label: "Con equipo en taller" },
+                { id: "frequent", label: "Frecuentes" },
+              ].map((chip) => {
+                const active = quickFilter === chip.id
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => {
+                      setQuickFilter(
+                        chip.id as "all" | "in_workshop" | "frequent",
+                      )
+                      setCurrentPage(1)
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                      active
+                        ? "bg-[#00559D] text-white border-[#00559D]"
+                        : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-2xs font-semibold uppercase tracking-wider text-slate-400">
+                Ordenar:
+              </span>
+              <Select
+                aria-label="Ordenar clientes"
+                value={sortBy}
+                onChange={(e) => {
+                  setSortBy(
+                    e.target.value as "last_visit" | "total_spent" | "az",
+                  )
+                  setCurrentPage(1)
+                }}
+                className="w-auto min-w-[155px] py-1.5 text-xs"
+              >
+                <option value="last_visit">Última visita</option>
+                <option value="total_spent">Mayor facturación</option>
+                <option value="az">A–Z</option>
+              </Select>
+            </div>
           </div>
         </div>
 
@@ -656,7 +764,7 @@ export default function Clients() {
             onClick={(e: React.MouseEvent) => e.stopPropagation()}
           >
             {/* Cabecera de la Ficha del Cliente con botón Editar y botón cerrar X */}
-            <div className="p-4 sm:p-5 border-b border-slate-100 bg-white flex items-start justify-between gap-3 shrink-0">
+            <div className="p-4 sm:p-5 border-b border-slate-100 bg-white flex flex-wrap sm:flex-nowrap items-start justify-between gap-3 shrink-0">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-11 h-11 rounded-2xl bg-[#0B2B4C] text-white font-bold text-sm flex items-center justify-center shrink-0">
                   {selectedClient.name

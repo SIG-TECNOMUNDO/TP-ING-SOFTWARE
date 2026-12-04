@@ -221,7 +221,7 @@ export function TableScrollContainer({
       onMouseUp={endDrag}
       onMouseLeave={endDrag}
       onClickCapture={handleClickCapture}
-      className={`overflow-x-auto ${
+      className={`w-full max-w-full overflow-x-auto ${
         hasOverflow
           ? isDragging
             ? "cursor-grabbing select-none"
@@ -258,8 +258,8 @@ export function TablePagination({
   const pages = Array.from({ length: totalPages }, (_, idx) => idx + 1)
 
   return (
-    <div className="px-5 py-3.5 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3 bg-slate-50/50">
-      <p className="text-xs text-slate-500">
+    <div className="px-4 sm:px-5 py-3.5 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3 bg-slate-50/50">
+      <p className="text-xs text-slate-500 text-center sm:text-left">
         {totalItems === 0 ? (
           <>
             Mostrando <strong>0</strong> de <strong>0</strong> {itemLabel}
@@ -275,7 +275,7 @@ export function TablePagination({
         )}
       </p>
 
-      <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-center gap-1.5">
         <button
           type="button"
           disabled={!canGoPrev}

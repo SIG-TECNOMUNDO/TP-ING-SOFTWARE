@@ -62,10 +62,12 @@ function withQuantity(item: CartItem, quantity: number): CartItem {
 export interface SaleRecord {
   id: string
   date: string
+  isoDate?: string
   time: string
   seller: string
   branch?: string
   client?: string
+  status?: "Completada" | "Anulada"
   items: CartItem[]
   subtotal: number
   discountAmount: number
@@ -498,6 +500,8 @@ export function RegisterSaleForm({
       mixto: `Mixto (Efectivo: $${mixedEfectivo.toLocaleString("es-AR")} + ${mixedSecondaryMethod}: $${mixedOtro.toLocaleString("es-AR")})`,
     }
 
+    const isoDate = `${currentDateTime.getFullYear()}-${String(currentDateTime.getMonth() + 1).padStart(2, "0")}-${String(currentDateTime.getDate()).padStart(2, "0")}`
+
     const record: SaleRecord = {
       id: `VTA-${Math.floor(10000 + Math.random() * 90000)}`,
       date: currentDateTime.toLocaleDateString("es-AR", {
@@ -505,6 +509,7 @@ export function RegisterSaleForm({
         month: "2-digit",
         year: "numeric",
       }),
+      isoDate,
       time: currentDateTime.toLocaleTimeString("es-AR", {
         hour: "2-digit",
         minute: "2-digit",
@@ -512,6 +517,7 @@ export function RegisterSaleForm({
       seller: user?.name || "Administrador",
       branch: activeBranchName,
       client: clientName.trim() || undefined,
+      status: "Completada",
       items: cart.map((item) => ({
         ...item,
         imeis: item.imeis?.map(normalizeImei),
@@ -563,7 +569,7 @@ export function RegisterSaleForm({
     <div className="space-y-4 relative">
       {/* Toasts flotantes */}
       {toasts.length > 0 && (
-        <div className="fixed bottom-5 right-5 z-[80] flex flex-col gap-2.5 max-w-sm w-full pointer-events-none px-4 sm:px-0">
+        <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-5 sm:right-5 z-[80] flex flex-col gap-2.5 sm:max-w-sm sm:w-full pointer-events-none">
           {toasts.map((t) => (
             <div
               key={t.id}
@@ -625,8 +631,11 @@ export function RegisterSaleForm({
               ref={searchContainerRef}
               className="p-4 sm:p-5 border-b border-slate-100 relative"
             >
-              <form onSubmit={handleBarcodeSubmit} className="flex gap-2.5">
-                <div className="relative flex-1">
+              <form
+                onSubmit={handleBarcodeSubmit}
+                className="flex flex-col sm:flex-row gap-2.5"
+              >
+                <div className="relative flex-1 min-w-0">
                   <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
                     <Search className="w-4 h-4" />
                   </div>
@@ -648,7 +657,7 @@ export function RegisterSaleForm({
                 <Button
                   type="submit"
                   icon={Plus}
-                  className="shrink-0 px-4 py-2.5 font-semibold"
+                  className="w-full sm:w-auto shrink-0 px-4 py-2.5 font-semibold"
                 >
                   Agregar
                 </Button>

@@ -1,6 +1,19 @@
-import React, { useState } from "react"
+import React, { useEffect, useState } from "react"
 import { useParams, Link, useNavigate } from "react-router-dom"
 import { Card, Button, Badge, Select, Input, Label } from "../components/ui"
+import DeliverOrderModal, {
+  type DeliveryPaymentMethod,
+} from "../components/DeliverOrderModal"
+import { useAuth } from "../context/AuthContext"
+import {
+  TECHNICIANS_BY_BRANCH,
+  useOrdersStore,
+  type ServiceBranch,
+} from "../data/ordersStore"
+import {
+  printOrderDeliveryRemito,
+  printOrderIntakeReceipt,
+} from "../utils/printDocument"
 import {
   ArrowLeft,
   Edit,
@@ -37,7 +50,8 @@ interface OrderFullData {
   issue: string
   observations: string
   technicalReport: string
-  branch: string
+  branch: ServiceBranch
+  technician: string
   priority: string
   partsCost: number
   laborCost: number
@@ -48,8 +62,39 @@ interface OrderFullData {
 export default function OrderDetail() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const [status, setStatus] = useState("En Reparación")
+  const { user } = useAuth()
+  const { orders, updateOrder, assignTechnician, updateStatus, deliverAndCharge } =
+    useOrdersStore()
+
+  const matchedOrder =
+    orders.find((o) => o.id === id) ?? orders[0]
+
+  const mapOrderToFullData = (o: typeof matchedOrder): OrderFullData => ({
+    clientName: o.client,
+    clientDni: o.dni,
+    clientPhone: o.phone,
+    clientEmail: o.email,
+    deviceType: o.deviceType,
+    device: o.device,
+    imei: o.imei,
+    unlockPin: o.unlockPin,
+    accessories: o.accessories,
+    issue: o.issue,
+    observations: o.observations,
+    technicalReport: o.technicalReport,
+    branch: o.branch,
+    technician: o.technician,
+    priority: o.priority,
+    partsCost: o.partsCost,
+    laborCost: o.laborCost,
+    advancePaid: o.advancePaid,
+    budgetStatus: o.budgetStatus,
+  })
+
+  const [status, setStatus] = useState(matchedOrder.status)
+  const [statusNote, setStatusNote] = useState("")
   const [isEditingOrder, setIsEditingOrder] = useState(false)
+  const [deliverModalOpen, setDeliverModalOpen] = useState(false)
   const [successMessage, setSuccessMessage] = useState("")
 
   // Bloques verticales de la columna izquierda (abiertos por defecto para lectura rápida)
@@ -60,31 +105,17 @@ export default function OrderDetail() {
     4: true,
   })
 
-  const [orderData, setOrderData] = useState<OrderFullData>({
-    clientName: "Martín Pérez",
-    clientDni: "32.456.789",
-    clientPhone: "351-555-4321",
-    clientEmail: "martin.p@email.com",
-    deviceType: "Smartphone",
-    device: "Samsung S22 Ultra",
-    imei: "354123098765432",
-    unlockPin: "Patrón en L / PIN 2580",
-    accessories: "Funda de silicona transparente, bandeja SIM",
-    issue: "Módulo astillado por caída, el táctil funciona a medias.",
-    observations:
-      "Rayones leves en los marcos laterales inferiores, ingresa apagado.",
-    technicalReport:
-      "Se corroboró el daño severo en el módulo OLED tras caída frontal. Placa lógica y circuito de carga en perfecto estado. Se procede al reemplazo por repuesto original Service Pack.",
-    branch: "Alta Córdoba",
-    priority: "Normal (48-72 hs)",
-    partsCost: 125000,
-    laborCost: 35000,
-    advancePaid: 30000,
-    budgetStatus: "Aprobado",
-  })
+  const orderData = mapOrderToFullData(matchedOrder)
 
   // Copia temporal para el Modo Edición General (permite Cancelar sin perder datos originales)
   const [draftData, setDraftData] = useState<OrderFullData>(orderData)
+
+  useEffect(() => {
+    setStatus(matchedOrder.status)
+    if (!isEditingOrder) {
+      setDraftData(mapOrderToFullData(matchedOrder))
+    }
+  }, [matchedOrder, isEditingOrder])
 
   const activeData = isEditingOrder ? draftData : orderData
   const totalCost = activeData.partsCost + activeData.laborCost
@@ -99,7 +130,7 @@ export default function OrderDetail() {
 
   const showTemporarySuccess = (message: string) => {
     setSuccessMessage(message)
-    window.setTimeout(() => setSuccessMessage(""), 3200)
+    window.setTimeout(() => setSuccessMessage(""), 3600)
   }
 
   const startGeneralEdit = () => {
@@ -115,15 +146,78 @@ export default function OrderDetail() {
 
   const saveGeneralEdit = (event?: React.FormEvent) => {
     if (event) event.preventDefault()
-    setOrderData(draftData)
+    updateOrder(
+      matchedOrder.id,
+      {
+        client: draftData.clientName,
+        dni: draftData.clientDni,
+        phone: draftData.clientPhone,
+        email: draftData.clientEmail,
+        device: draftData.device,
+        imei: draftData.imei,
+        unlockPin: draftData.unlockPin,
+        accessories: draftData.accessories,
+        issue: draftData.issue,
+        observations: draftData.observations,
+        technicalReport: draftData.technicalReport,
+        branch: draftData.branch,
+        technician: draftData.technician,
+        priority: draftData.priority,
+        partsCost: draftData.partsCost,
+        laborCost: draftData.laborCost,
+        advancePaid: draftData.advancePaid,
+        budgetStatus: draftData.budgetStatus,
+      },
+      {
+        user: user?.name || "Operador",
+        action: "Orden editada",
+        note: "Se actualizaron los datos generales y/o presupuesto.",
+      },
+    )
     setIsEditingOrder(false)
     showTemporarySuccess("Los datos de la orden se actualizaron correctamente.")
+  }
+
+  const handleSaveStatus = () => {
+    if (status === "Entregado" && matchedOrder.status !== "Entregado") {
+      setDeliverModalOpen(true)
+      return
+    }
+    updateStatus(
+      matchedOrder.id,
+      status,
+      user?.name || "Operador",
+      statusNote,
+    )
+    setStatusNote("")
+    showTemporarySuccess(`Estado actualizado a "${status}" correctamente.`)
+  }
+
+  const handleAssignTechnician = (nextTech: string) => {
+    assignTechnician(matchedOrder.id, nextTech, user?.name || "Operador")
+    showTemporarySuccess(`Técnico asignado: ${nextTech}.`)
+  }
+
+  const handleConfirmDelivery = (payload: {
+    orderId: string
+    amount: number
+    paymentMethod: DeliveryPaymentMethod
+    note: string
+  }) => {
+    deliverAndCharge({
+      ...payload,
+      userName: user?.name || "Operador",
+    })
+    setStatus("Entregado")
+    showTemporarySuccess(
+      `Entrega registrada · Ingreso de $ ${payload.amount.toLocaleString("es-AR")} (${payload.paymentMethod}) impactado en Caja.`,
+    )
   }
 
   const duplicateOrder = () => {
     navigate("/servicio-tecnico/nueva", {
       state: {
-        linkedOrder: `OT-${id || "10452"}`,
+        linkedOrder: `OT-${matchedOrder.id}`,
         client: {
           name: orderData.clientName,
           dni: orderData.clientDni,
@@ -133,38 +227,13 @@ export default function OrderDetail() {
     })
   }
 
-  const history = [
-    {
-      date: "24/10/2023 14:30",
-      user: "Técnico Alta Cba",
-      action: "Actualizó estado a En Reparación",
-      note: "Se comenzó a reemplazar el módulo OLED.",
-    },
-    {
-      date: "24/10/2023 10:15",
-      user: "Admin",
-      action: "Presupuesto Aprobado",
-      note: "El cliente aceptó el presupuesto vía WhatsApp.",
-    },
-    {
-      date: "23/10/2023 18:45",
-      user: "Técnico Alta Cba",
-      action: "Diagnóstico Completado",
-      note: "Módulo dañado severamente, placa intacta. Requiere cambio de módulo.",
-    },
-    {
-      date: "23/10/2023 16:20",
-      user: "Ventas Alta Cba",
-      action: "Orden Creada",
-      note: "Ingresa equipo por mostrador.",
-    },
-  ]
+  const history = matchedOrder.history
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
       {successMessage && (
         <div
-          className="fixed right-6 bottom-6 z-50 flex items-center rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs sm:text-sm font-bold text-emerald-900 shadow-lg animate-fadeIn"
+          className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:bottom-6 z-50 flex items-center rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs sm:text-sm font-bold text-emerald-900 shadow-lg animate-fadeIn"
           role="status"
         >
           <CheckCircle className="mr-2 h-5 w-5 text-emerald-600 shrink-0" />
@@ -185,7 +254,7 @@ export default function OrderDetail() {
           <div>
             <div className="flex items-center gap-3 flex-wrap">
               <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 font-heading tracking-tight">
-                Orden OT-{id || "10452"}
+                Orden OT-{matchedOrder.id}
               </h1>
               <Badge variant="orange" className="px-3 py-1 text-xs">
                 {status}
@@ -197,20 +266,20 @@ export default function OrderDetail() {
               )}
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Sucursal {orderData.branch} • Ingresada el 23/10/2023 a las 16:20
-              hs
+              Sucursal {orderData.branch} • Técnico: {orderData.technician} •
+              Ingresada: {matchedOrder.date}
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
           {isEditingOrder ? (
             <>
               <Button
                 type="button"
                 icon={Check}
                 onClick={() => saveGeneralEdit()}
-                className="font-bold shadow-sm"
+                className="w-full sm:w-auto font-bold shadow-sm"
               >
                 Guardar Cambios
               </Button>
@@ -219,7 +288,7 @@ export default function OrderDetail() {
                 variant="outline"
                 icon={X}
                 onClick={cancelGeneralEdit}
-                className="bg-white font-semibold"
+                className="w-full sm:w-auto bg-white font-semibold"
               >
                 Cancelar
               </Button>
@@ -229,18 +298,33 @@ export default function OrderDetail() {
               type="button"
               icon={Edit}
               onClick={startGeneralEdit}
-              className="font-bold"
+              className="w-full sm:w-auto font-bold"
             >
               Editar Orden
             </Button>
           )}
-          <Button variant="secondary" icon={Copy} onClick={duplicateOrder}>
+          <Button
+            variant="secondary"
+            icon={Copy}
+            onClick={duplicateOrder}
+            className="w-full sm:w-auto"
+          >
             Duplicar / Vinculada
           </Button>
-          <Button variant="outline" icon={Printer} className="bg-white">
-            Imprimir
+          <Button
+            variant="outline"
+            icon={Printer}
+            onClick={() => printOrderIntakeReceipt(matchedOrder)}
+            className="w-full sm:w-auto bg-white"
+          >
+            Imprimir Orden
           </Button>
-          <Button variant="outline" icon={FileText} className="bg-white">
+          <Button
+            variant="outline"
+            icon={FileText}
+            onClick={() => printOrderDeliveryRemito(matchedOrder)}
+            className="w-full sm:w-auto bg-white"
+          >
             Generar Remito
           </Button>
         </div>
@@ -743,12 +827,16 @@ export default function OrderDetail() {
                       <Label>Sucursal Receptora</Label>
                       <Select
                         value={draftData.branch}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const nextBranch = e.target.value as ServiceBranch
                           setDraftData((p) => ({
                             ...p,
-                            branch: e.target.value,
+                            branch: nextBranch,
+                            technician:
+                              TECHNICIANS_BY_BRANCH[nextBranch][0] ??
+                              "Sin asignar",
                           }))
-                        }
+                        }}
                       >
                         <option value="Yofre Norte">Yofre Norte</option>
                         <option value="Alta Córdoba">Alta Córdoba</option>
@@ -927,16 +1015,42 @@ export default function OrderDetail() {
           )}
         </form>
 
-        {/* Columna Derecha (1/3): Actualizar Estado e Historial (INTACTA) */}
+        {/* Columna Derecha (1/3): Técnico, Estado, Entrega/Cobro y Trazabilidad */}
         <div className="space-y-6">
           <Card className="p-5">
             <h2 className="text-base font-bold text-slate-900 font-heading mb-3.5">
-              Actualizar Estado de Orden
+              Gestión de Orden
             </h2>
             <div className="space-y-3.5">
               <div>
-                <Label>Estado Actual</Label>
+                <Label htmlFor="detail-tech">Técnico Asignado ({matchedOrder.branch})</Label>
                 <Select
+                  id="detail-tech"
+                  value={matchedOrder.technician}
+                  onChange={(e) => handleAssignTechnician(e.target.value)}
+                  className="w-full"
+                >
+                  <option value="Sin asignar">Sin asignar</option>
+                  {TECHNICIANS_BY_BRANCH[matchedOrder.branch].map((tech) => (
+                    <option key={tech} value={tech}>
+                      {tech}
+                    </option>
+                  ))}
+                  {matchedOrder.technician !== "Sin asignar" &&
+                    !TECHNICIANS_BY_BRANCH[matchedOrder.branch].includes(
+                      matchedOrder.technician,
+                    ) && (
+                      <option value={matchedOrder.technician}>
+                        {matchedOrder.technician}
+                      </option>
+                    )}
+                </Select>
+              </div>
+
+              <div>
+                <Label htmlFor="detail-status">Estado Actual</Label>
+                <Select
+                  id="detail-status"
                   value={status}
                   onChange={(e) => setStatus(e.target.value)}
                   className="w-full"
@@ -954,8 +1068,11 @@ export default function OrderDetail() {
               </div>
 
               <div>
-                <Label>Nota Interna de Seguimiento</Label>
+                <Label htmlFor="detail-status-note">Nota Interna de Seguimiento</Label>
                 <textarea
+                  id="detail-status-note"
+                  value={statusNote}
+                  onChange={(e) => setStatusNote(e.target.value)}
                   placeholder="Agregar observación para el historial..."
                   className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs text-slate-900 shadow-2xs focus:ring-2 focus:ring-primary/20 focus:border-primary focus:outline-none"
                   rows={2}
@@ -964,29 +1081,52 @@ export default function OrderDetail() {
 
               <Button
                 className="w-full font-bold"
-                onClick={() =>
-                  showTemporarySuccess(
-                    `Estado actualizado a "${status}" correctamente.`,
-                  )
-                }
+                onClick={handleSaveStatus}
               >
                 Guardar Cambios
               </Button>
             </div>
 
-            {status === "Listo para Entrega" && (
+            {matchedOrder.status === "Listo para Entrega" && (
               <div className="mt-4 pt-4 border-t border-slate-100">
                 <Button
                   variant="secondary"
                   icon={CreditCard}
                   className="w-full font-bold"
-                  onClick={() =>
-                    showTemporarySuccess(
-                      "Entrega y cobro de saldo registrados con éxito.",
-                    )
-                  }
+                  onClick={() => setDeliverModalOpen(true)}
                 >
-                  Registrar Entrega y Cobro
+                  Entregar y Cobrar
+                </Button>
+              </div>
+            )}
+
+            {matchedOrder.deliveryPayment && (
+              <div className="mt-4 pt-4 border-t border-slate-100 space-y-2">
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1">
+                  <p className="font-bold flex items-center gap-1.5">
+                    <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                    Entregado y Cobrado
+                  </p>
+                  <p className="text-emerald-800">
+                    Monto:{" "}
+                    <strong className="font-mono">
+                      $ {matchedOrder.deliveryPayment.amount.toLocaleString("es-AR")}
+                    </strong>{" "}
+                    ({matchedOrder.deliveryPayment.paymentMethod})
+                  </p>
+                  <p className="text-2xs text-emerald-700">
+                    {matchedOrder.deliveryPayment.deliveredAt} ·{" "}
+                    {matchedOrder.deliveryPayment.collectedBy}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  icon={FileText}
+                  onClick={() => printOrderDeliveryRemito(matchedOrder)}
+                  className="w-full text-xs bg-white font-semibold"
+                >
+                  Imprimir Remito de Entrega
                 </Button>
               </div>
             )}
@@ -1020,6 +1160,13 @@ export default function OrderDetail() {
           </Card>
         </div>
       </div>
+
+      {/* Modal de Entrega y Cobro conectado automáticamente a Caja */}
+      <DeliverOrderModal
+        order={deliverModalOpen ? matchedOrder : null}
+        onClose={() => setDeliverModalOpen(false)}
+        onConfirm={handleConfirmDelivery}
+      />
     </div>
   )
 }
